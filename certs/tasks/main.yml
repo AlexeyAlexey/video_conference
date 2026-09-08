@@ -1,0 +1,41 @@
+#SPDX-License-Identifier: MIT-0
+---
+
+- name: Update apt repo and cache
+  ansible.builtin.apt:
+    update_cache: yes
+  become: true
+
+- name: Creating certs directory
+  file: # Module name
+    path: /home/certs # Name of the directory
+    state: directory # Use "directory" state to create a directory
+
+- name: Ensure cryptography library is installed
+  ansible.builtin.apt:
+    name: python3-cryptography
+    state: present
+  become: true
+
+# tasks file for certs
+- name: Generate an OpenSSL private key
+  community.crypto.openssl_privatekey:
+    path: /home/certs/server.key
+    size: 2048
+
+# https://docs.ansible.com/projects/ansible/latest/collections/community/crypto/openssl_csr_module.html#ansible-collections-community-crypto-openssl-csr-module
+- name: Generate an OpenSSL Certificate Signing Request (CSR)
+  community.crypto.openssl_csr:
+    subject: {"CN": "{{ host }}"}
+    subject_alt_name: "IP:{{ host }}"
+    path: /home/certs/server.csr
+    privatekey_path: /home/certs/server.key
+    common_name: "{{ host }}"
+
+- name: Generate a Self Signed OpenSSL certificate
+  community.crypto.x509_certificate:
+    selfsigned_not_after: "+12d"
+    path: /home/certs/server.crt
+    privatekey_path: /home/certs/server.key
+    csr_path: /home/certs/server.csr
+    provider: selfsigned

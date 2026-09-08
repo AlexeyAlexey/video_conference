@@ -1,0 +1,25 @@
+# Apply common configuration to all hosts
+- hosts: all
+
+  roles:
+  - certs
+
+# Configure and deploy video conference servers.
+- hosts: videoconference
+  roles:
+  - videoconference
+
+- hosts: videoconference_frontend
+  roles:
+  - videoconference_frontend
+
+  tags:
+  - videoconference
+
+# Configure and deploy stream servers.
+- hosts: stream_server
+  roles:
+  - stream_server
+
+  tags:
+  - stream_server

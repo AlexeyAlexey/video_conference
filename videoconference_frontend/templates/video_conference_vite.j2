@@ -1,0 +1,21 @@
+
+server {
+    listen {{ listen_port }} ssl;
+    listen [::]:{{ listen_port }} ssl;
+
+    ssl_certificate {{ ssl_certificate }};
+    ssl_certificate_key {{ ssl_certificate_key }};
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+
+    root {{ site_root }};
+    index index.html index.nginx-debian.html;
+
+    server_name {{ server_name }};
+
+    location / {
+      # try_files $uri $uri/ =404;
+      try_files $uri $uri/ /index.html;
+    }
+}

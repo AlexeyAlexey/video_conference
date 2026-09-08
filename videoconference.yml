@@ -1,0 +1,4 @@
+- hosts: videoconference
+
+  roles:
+  - videoconference

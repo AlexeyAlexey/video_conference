@@ -1,0 +1,4 @@
+---
+# vault should be used
+jwt_secret: "r/YADlItOfPlXlA78N5Ta4bc2CDw24jE0AN6N3LbDjkX0nW4KdiPq2TjM8/U/Q2X"
+secret_key_base: "B+atWPIWhF2i9zWGqD8UrDi5thEoiAbiO8+VKZjMi25PKQ2dpeNu7ZRP4B4D/Qkt"

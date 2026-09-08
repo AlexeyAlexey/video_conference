@@ -1,0 +1,4 @@
+- hosts: videoconference_frontend
+
+  roles:
+  - videoconference_frontend

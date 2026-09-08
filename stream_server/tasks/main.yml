@@ -1,0 +1,31 @@
+#SPDX-License-Identifier: MIT-0
+---
+# tasks file for video_stream
+- name: Creating app directory
+  file: # Module name
+    path: "{{ app_dir }}"
+    state: directory
+
+- name: Creating env directory
+  file:
+    path: "{{ environment_dir }}"
+    state: directory
+
+- name: Creating app env file
+  template: "src=http3_server_env.j2 dest={{ environment_dir }}/{{ environment_file }}"
+
+- name: Creating app service file
+  template: 
+    src: "http3_server.service.j2" 
+    dest: "/etc/systemd/system/http3_server.service"
+    mode: '644'
+    owner: root
+    group: root
+
+- name: Enable Video Conference Service
+  service: name=http3_server enabled=yes
+
+- name: Force systemd to reload config files
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+
