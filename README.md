@@ -14,3 +14,5 @@ ansible-playbook -i hosts stream_server.yml
 
 
 ansible all -m debug -a 
+
+export ANSIBLE_VAULT_PASSWORD_FILE="$PWD/.vault_pass" ansible-playbook -i hosts site.yml

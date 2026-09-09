@@ -12,7 +12,12 @@
     state: directory
 
 - name: Creating app env file
-  template: "src=http3_server_env.j2 dest={{ environment_dir }}/{{ environment_file }}"
+  ansible.builtin.template:
+    src: "http3_server_env.j2"
+    dest: "{{ environment_dir }}/{{ environment_file }}"
+    owner: root
+    group: root
+    mode: "0600" # env file holds JWT public key + SSL paths
 
 - name: Creating app service file
   template: 

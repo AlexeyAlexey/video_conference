@@ -1,0 +1,3 @@
+---
+jwt_secret: '{{ vault_jwt_secret }}'
+secret_key_base: '{{ vault_secret_key_base }}'

@@ -31,7 +31,12 @@
     state: directory
 
 - name: Creating app env file
-  template: "src=video_conference_env.j2 dest={{ environment_dir }}/{{ environment_file }}"
+  ansible.builtin.template:
+    src: "video_conference_env.j2"
+    dest: "{{ environment_dir }}/{{ environment_file }}"
+    owner: root
+    group: root
+    mode: "0600" # env file holds JWT_SECRET / SECRET_KEY_BASE / private key
 
 - name: Creating app service file
   template: 

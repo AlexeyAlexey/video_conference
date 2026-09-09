@@ -28,6 +28,7 @@
     path: /home/certs/server.key
     type: ec
     curve: prime256v1
+    mode: "0600" # private key must not be world-readable
 
 - name: Generate a Self Signed OpenSSL certificate
   community.crypto.x509_certificate:
