@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Generate the RSA keypair used for JWT auth between video_conference and
-# http3_server:
+# stream_server:
 #   - video_conference SIGNS tokens with the PRIVATE key
-#   - http3_server     VERIFIES tokens with the PUBLIC key
+#   - stream_server     VERIFIES tokens with the PUBLIC key
 #
 # Both are written to certs/ and read by the apps at runtime.
 set -euo pipefail
@@ -24,4 +24,4 @@ chmod 644 certs/jwt_local_host_public_key.pem
 
 echo "JWT keypair generated:"
 echo "  private (video_conference): certs/telephone_switchboard_private_key.pem"
-echo "  public  (http3_server):     certs/jwt_local_host_public_key.pem"
+echo "  public  (stream_server):     certs/jwt_local_host_public_key.pem"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Generate the self-signed TLS cert used by http3_server (WebTransport) and
+# Generate the self-signed TLS cert used by stream_server (WebTransport) and
 # video_conference (HTTPS). Also compute the SHA-256 cert hash the browser pins
 # and write it to .env (HTTP3_SERVER_CERT_HASH).
 #

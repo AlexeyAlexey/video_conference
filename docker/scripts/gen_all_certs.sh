@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Generate all certificates/keys required by the stack into certs/:
-#   - media cert   (http3_server + video_conference HTTPS)  [12-day, WebTransport pin]
+#   - media cert   (stream_server + video_conference HTTPS)  [12-day, WebTransport pin]
 #   - frontend cert (nginx HTTPS)                            [365-day]
-#   - JWT keypair  (video_conference <-> http3_server)
+#   - JWT keypair  (video_conference <-> stream_server)
 #
 # Usage: scripts/gen_all_certs.sh [HOST] (default: localhost)
 set -euo pipefail

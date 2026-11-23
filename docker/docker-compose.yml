@@ -66,7 +66,7 @@ services:
       PORT: "${VIDEO_CONFERENCE_APP_PORT}"
       SSL_KEY_PATH: /app/certs/server.key
       SSL_CERT_PATH: /app/certs/server.crt
-      # http3_server is reached by the BROWSER, so use the host-reachable name.
+      # stream_server is reached by the BROWSER, so use the host-reachable name.
       HTTP3_SERVER_HOST: "${VIDEO_CONFERENCE_APP_HTTP3_SERVER_HOST}"
       HTTP3_SERVER_PORT: "${VIDEO_CONFERENCE_APP_HTTP3_SERVER_PORT}"
       # SHA-256 of the self-signed cert (DER). The cert MUST be <= 12 days valid
@@ -96,20 +96,20 @@ services:
       sh -c 'export TELEPHONE_SWITCHBOARD_PRIVET_KEY="$(cat /app/certs/telephone_switchboard_private_key.pem)"; /app/bin/migrate && /app/bin/server'
     restart: unless-stopped
 
-  http3_server:
+  stream_server:
     build:
       context: ../stream_server
       # context: https://github.com/AlexeyAlexey/video_conference.git#main:stream_server
-    image: videoconference/http3_server:latest
-    container_name: vc_http3
+    image: videoconference/stream_server:latest
+    container_name: vc_stream_server
     ports:
       - "4433:4433/tcp"
       - "4433:4433/udp"
     environment:
-      MIX_ENV: "${HTTP3_SERVER_APP_MIX_ENV}"
+      MIX_ENV: "${STREAM_SERVER_APP_MIX_ENV}"
       # Bind all interfaces so the published port is reachable from the host.
-      HOST: "${HTTP3_SERVER_APP_HOST}"
-      PORT: "${HTTP3_SERVER_APP_PORT}"
+      HOST: "${STREAM_SERVER_APP_HOST}"
+      PORT: "${STREAM_SERVER_APP_PORT}"
       SSL_KEY_PATH: /app/certs/server.key
       SSL_CERT_PATH: /app/certs/server.crt
     volumes:

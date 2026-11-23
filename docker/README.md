@@ -1,13 +1,15 @@
 # Video Conference — Docker Compose
 
-Runs the three-app video conference stack in Docker (monorepo — the apps are
-sibling directories of this one):
+Runs the three-app video conference stack in Docker. This directory is part of
+the video conference monorepo — see the [root README](../README.md) for an
+overview of the apps. The compose file builds each app from its sibling
+directory:
 
 | Service          | Build context   | Image                          | What it is                                              |
 |------------------|-----------------|--------------------------------|---------------------------------------------------------|
 | `frontend`       | `../frontend`   | `videoconference/frontend`     | nginx serving the built Vite + native JS SPA            |
 | `video_conference` | `../backend`  | `videoconference/video_conference` | Elixir/Phoenix backend — API + websocket, signs JWTs |
-| `http3_server`   | `../stream_server` | `videoconference/http3_server` | Elixir/wtransport — WebTransport (HTTP/3) media server  |
+| `stream_server`   | `../stream_server` | `videoconference/stream_server` | Elixir/wtransport — WebTransport (HTTP/3) media server  |
 
 **!** This docker compose is developed to run the app on a local dev env.
 
@@ -19,19 +21,19 @@ Browser
   ▼
 nginx (frontend)
   │  serves the SPA, and reverse-proxies /phones /phone_book /shared_link
-  │  /conference /socket /live  →  video_conference:80
+  │  /conference /socket /live  →  video_conference:443
   ▼
 video_conference (backend)   ── signs JWTs (RSA private key)
   ▲
   │  https://localhost:4433  (WebTransport, cert pinned by SHA-256 hash)
-  │  http3_server verifies the JWT (RSA public key)
+  │  stream_server verifies the JWT (RSA public key)
   ▼
-http3_server (media)
+stream_server (media)
 ```
 
 - The browser talks to a **single origin** (`localhost:8443`) for the SPA, API and
   websocket, so it only has to trust **one** self-signed cert.
-- The media path (`http3_server`) uses a **separate** self-signed cert. Because it's
+- The media path (`stream_server`) uses a **separate** self-signed cert. Because it's
   self-signed, the browser pins it via `serverCertificateHashes` — which the W3C
   WebTransport spec only allows for certs valid **≤ 2 weeks**. That's why the media
   cert is generated for **12 days**.
@@ -60,13 +62,15 @@ cp .env.example .env
 # ./scripts/gen_all_certs.sh [HOST] (default: localhost)
 ```
 
-This runs the three individual scripts:
+This runs the cert/key scripts plus two `.env` helpers:
 
 | Script                          | Produces                                                        | Validity |
 |---------------------------------|-----------------------------------------------------------------|----------|
-| `scripts/gen_media_cert.sh`     | `certs/server.crt` + `server.key` (http3_server + backend HTTPS) **and** writes `HTTP3_SERVER_CERT_HASH` to `.env` | **12 days** (WebTransport pin limit) |
+| `scripts/gen_media_cert.sh`     | `certs/server.crt` + `server.key` (stream_server + backend HTTPS) **and** writes `VIDEO_CONFERENCE_APP_HTTP3_SERVER_CERT_HASH` to `.env` | **12 days** (WebTransport pin limit) |
 | `scripts/gen_frontend_cert.sh`  | `certs/frontend.crt` + `frontend.key` (nginx HTTPS)             | 365 days |
-| `scripts/gen_jwt_keys.sh`       | `certs/telephone_switchboard_private_key.pem` (backend signs) + `certs/jwt_local_host_public_key.pem` (http3 verifies) | — |
+| `scripts/gen_jwt_keys.sh`       | `certs/telephone_switchboard_private_key.pem` (backend signs) + `certs/jwt_local_host_public_key.pem` (stream_server verifies) | — |
+| `scripts/setup_host.sh`         | writes the `*_HOST` vars (`FRONTEND_APP_VITE_HOST`, `FRONTEND_APP_VITE_MANAGER_SERVER_HOST`, `VIDEO_CONFERENCE_APP_PHX_HOST`, `VIDEO_CONFERENCE_APP_HTTP3_SERVER_HOST`) to `.env` | — |
+| `scripts/video_conference_app.sh` | writes `VIDEO_CONFERENCE_APP_SECRET_KEY_BASE` and `VIDEO_CONFERENCE_APP_SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY` to `.env` | — |
 
 You can also run any of them individually, e.g. to refresh just the expiring media
 cert:
@@ -89,7 +93,13 @@ Create `.env` from the template (the media-cert hash is filled in by
 cp .env.example .env
 ```
 
-`.env` holds `HTTP3_SERVER_CERT_HASH`, `JWT_SECRET`, and `SECRET_KEY_BASE`.
+`.env` holds the `*_APP_*` variables consumed by `docker-compose.yml` —
+frontend build args, backend runtime config (`VIDEO_CONFERENCE_APP_*`) and
+stream_server config (`STREAM_SERVER_APP_*`). The cert-generation scripts fill
+in the cert hash, hosts and secrets for you; see `.env.example` for the full
+list, including the optional `VIDEO_CONFERENCE_APP_DEFAULT_STREAM_SERVER_*`
+vars that pin the credentials seeded into the stream server admin portal
+database at migration time.
 
 ## 3. Build & run
 
@@ -113,7 +123,7 @@ certificate warning (once).
 - Register a phone (the register form needs an `invitation_token`; the dev value is
   `1234321`), then log in.
 - Add a contact and start a call — the media flows over WebTransport to
-  `http3_server`.
+  `stream_server`.
 
 ### Ports
 
@@ -121,13 +131,13 @@ certificate warning (once).
 |------|----------------|------------------------------------------|
 | 8443 | frontend (nginx) | HTTPS SPA + API + websocket (main entry) |
 | 443  | video_conference | HTTPS API + websocket (proxied by nginx)                   |
-| 4433 | http3_server   | WebTransport media (TCP + UDP)           |
+| 4433 | stream_server   | WebTransport media (TCP + UDP)           |
 
 ## Useful commands
 
 ```bash
 docker compose ps                 # status
-docker compose logs -f <service>  # logs for one service (frontend|video_conference|http3_server)
+docker compose logs -f <service>  # logs for one service (frontend|video_conference|stream_server)
 docker compose down               # stop (keeps images + data)
 docker compose down -v            # stop and remove the data volume
 docker compose build --no-cache   # rebuild from scratch
@@ -135,7 +145,9 @@ docker compose build --no-cache   # rebuild from scratch
 
 ## Data & persistence
 
-- The SQLite database lives in `./data/` (bind-mounted to `/app/data`).
+- The SQLite databases live in `./data/` (bind-mounted to `/app/data`): the main
+  `prod.db` and the stream server admin portal `stream_server_admin.db`. Both are
+  migrated by `/app/bin/migrate` at container start.
 - Certs/keys live in `./certs/` (mounted read-only into the containers).
 - Both are git-ignored.
 
@@ -180,7 +192,7 @@ docker exec -it <container_id> id
 
 You should follow instructions: 
 
- -  [Generate certificates](1-generate-certificates)
+ -  [Generate certificates](#1-generate-certificates)
   
  - [Configure](#2-configure)
   
