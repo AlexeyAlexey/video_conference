@@ -77,6 +77,10 @@ app is always allowed and cascades: its keys are soft-deleted and their
 
 App-name uniqueness uses a partial unique index
 (`WHERE deleted_at IS NULL`) so a deleted app's name can be reused.
+Keys carry an `enabled` flag (default `true`); a partial unique index
+on `stream_service_app_id` (`WHERE enabled AND deleted_at IS NULL`)
+enforces at most one enabled live key per app — enabling or adding a
+second enabled key fails on the `enabled` field.
 
 *Alternative:* block app deletion while live keys exist — rejected by the
 user; cascade is consistent with the wipe-on-delete rule.
@@ -98,17 +102,19 @@ defmodule VideoConference.AdminPortal.StreamService do
 end
 ```
 
-`RestAPI` takes an app (for `host`) and a key record (for the decrypted
-secret) and exposes `connection_info/3` (app, key, country_codes) and
-`available_countries/2` (app, key) — thin wrappers over Req with the
-`X-API-Key` header, mapping remote 200/400/401/422 bodies to `{:ok, _}` /
-`{:error, status, body}` tuples. No retry/cache layer; no consumer yet.
+`RestAPI` takes a `host` (the remote service's base URL, e.g. a
+registered app's `host`) and the decrypted `aak_` secret string, and
+exposes `connection_info/3` (host, api_key, country_codes) and
+`available_countries/2` (host, api_key) — thin wrappers over Req with
+the `X-API-Key` header, mapping remote 200/400/401/422 bodies to
+`{:ok, _}` / `{:error, status, body}` tuples. No DB access, no
+retry/cache layer; no consumer yet.
 
 ### Routes and sidebar follow the `/admin` forward conventions
 
 `/admin/stream-service/apps` (+ `/new`, `/:id/edit` if a full-page form is
 kept — per-field editing may render modals on index instead) and
-`/admin/stream-service/api-keys?app_id=` inside the `:admin` live_session,
+`/admin/stream-service/apps/api-keys?app_id=` inside the `:admin` live_session,
 each with an `/admin`-prefixed mirror route for LiveView `route_info`
 resolution (same caveat as every existing admin route). Sidebar gains a
 "Stream Service" item with "Apps" and "API Keys" sub-items in

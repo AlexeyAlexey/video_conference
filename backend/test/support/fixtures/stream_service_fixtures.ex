@@ -1,0 +1,49 @@
+defmodule VideoConference.StreamServiceFixtures do
+  @moduledoc """
+  This module defines test helpers for creating
+  entities via the `VideoConference.AdminPortal.StreamService` context.
+  """
+
+  alias VideoConference.AdminPortal.StreamService
+  alias VideoConference.AdminPortal.StreamService.StreamServiceApp
+  alias VideoConference.AdminPortal.StreamService.StreamServiceAppApiKey
+
+  def unique_app_name, do: "app#{System.unique_integer([:positive])}"
+
+  def valid_app_attributes(attrs \\ %{}) do
+    Enum.into(attrs, %{
+      "id" => Ecto.UUID.generate(),
+      "name" => unique_app_name(),
+      "host" => "https://stream.example.com"
+    })
+  end
+
+  def app_fixture(attrs \\ %{}) do
+    {:ok, %StreamServiceApp{} = app} =
+      attrs
+      |> valid_app_attributes()
+      |> StreamService.create_app()
+
+    app
+  end
+
+  def unique_api_key_name, do: "key#{System.unique_integer([:positive])}"
+
+  def valid_api_key_attributes(app, attrs \\ %{}) do
+    Enum.into(attrs, %{
+      "name" => unique_api_key_name(),
+      "api_key" => "aak_#{Ecto.UUID.generate()}_secret",
+      "enabled" => true,
+      "stream_service_app_id" => app.id
+    })
+  end
+
+  def api_key_fixture(app, attrs \\ %{}) do
+    {:ok, %StreamServiceAppApiKey{} = api_key} =
+      app
+      |> valid_api_key_attributes(attrs)
+      |> StreamService.create_api_key()
+
+    api_key
+  end
+end

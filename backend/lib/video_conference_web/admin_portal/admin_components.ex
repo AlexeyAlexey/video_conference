@@ -62,6 +62,29 @@ defmodule VideoConferenceWeb.AdminPortal.AdminComponents do
             </li>
           </ul>
         </li>
+        <li>
+          <.link id="sidebar-stream-service-link" navigate="/admin/stream-service/apps">
+            <.icon name="hero-cloud" class="size-4" /> Stream Service
+          </.link>
+          <ul>
+            <li>
+              <.link
+                id="sidebar-stream-service-apps-link"
+                navigate="/admin/stream-service/apps"
+              >
+                Apps
+              </.link>
+            </li>
+            <li>
+              <.link
+                id="sidebar-stream-service-api-keys-link"
+                navigate="/admin/stream-service/apps/api-keys"
+              >
+                API Keys
+              </.link>
+            </li>
+          </ul>
+        </li>
         <li class="menu-title">
           <span id="admin-sidebar-email" class="truncate">{@current_scope.admin.email}</span>
         </li>

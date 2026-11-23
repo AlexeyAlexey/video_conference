@@ -44,6 +44,8 @@ defmodule VideoConferenceWeb.AdminPortal.Router do
       live "/stream-servers/keys/new", PublicStreamServerKeysLive, :new
       live "/stream-servers/keys/generate", PublicStreamServerKeysLive, :generate
       live "/stream-servers/keys/:id/edit", PublicStreamServerKeysLive, :edit
+      live "/stream-service/apps", StreamServiceAppsLive, :index
+      live "/stream-service/apps/api-keys", StreamServiceApiKeysLive, :index
 
       # Mirror routes for LiveView URL resolution only, see the note below.
       live "/admin", DashboardLive, :index
@@ -58,6 +60,8 @@ defmodule VideoConferenceWeb.AdminPortal.Router do
       live "/admin/stream-servers/keys/new", PublicStreamServerKeysLive, :new
       live "/admin/stream-servers/keys/generate", PublicStreamServerKeysLive, :generate
       live "/admin/stream-servers/keys/:id/edit", PublicStreamServerKeysLive, :edit
+      live "/admin/stream-service/apps", StreamServiceAppsLive, :index
+      live "/admin/stream-service/apps/api-keys", StreamServiceApiKeysLive, :index
     end
   end
 
