@@ -3,7 +3,7 @@ defmodule VideoConference.AdminPortal.StreamService.StreamServiceAppApiKey do
   An `aak_` API key secret belonging to a stream service app.
 
   `api_key` persists AES-256-GCM ciphertext produced by
-  `AdminPortal.StreamServers.KeyEncryption` — the changeset receives the
+  `AdminPortal.StreamService.KeyEncryption` — the changeset receives the
   pasted plaintext and encrypts it before insert. The secret is immutable
   after creation (only `name` is editable). Deletes are soft: `deleted_at`
   is set and `api_key` is nulled in the same write so a deleted record
@@ -13,8 +13,8 @@ defmodule VideoConference.AdminPortal.StreamService.StreamServiceAppApiKey do
   use Ecto.Schema
   import Ecto.Changeset
 
+  alias VideoConference.AdminPortal.StreamService.KeyEncryption
   alias VideoConference.AdminPortal.StreamService.StreamServiceApp
-  alias VideoConference.AdminPortal.StreamServers.KeyEncryption
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id

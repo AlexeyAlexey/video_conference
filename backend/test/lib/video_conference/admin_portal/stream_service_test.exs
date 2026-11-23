@@ -4,7 +4,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.AdminPortal.StreamService.StreamServiceApp
   alias VideoConference.AdminPortal.StreamService.StreamServiceAppApiKey
-  alias VideoConference.AdminPortal.StreamServers.KeyEncryption
+  alias VideoConference.AdminPortal.StreamService.KeyEncryption
 
   import VideoConference.StreamServiceFixtures
 

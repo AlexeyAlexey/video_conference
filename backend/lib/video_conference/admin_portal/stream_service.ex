@@ -14,7 +14,7 @@ defmodule VideoConference.AdminPortal.StreamService do
   alias Ecto.Multi
   alias VideoConference.Repo
 
-  alias VideoConference.AdminPortal.StreamServers.KeyEncryption
+  alias VideoConference.AdminPortal.StreamService.KeyEncryption
 
   alias VideoConference.AdminPortal.StreamService.{
     StreamServiceApp,

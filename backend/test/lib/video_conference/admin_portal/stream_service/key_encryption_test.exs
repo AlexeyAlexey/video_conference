@@ -1,7 +1,7 @@
-defmodule VideoConference.AdminPortal.StreamServers.KeyEncryptionTest do
+defmodule VideoConference.AdminPortal.StreamService.KeyEncryptionTest do
   use VideoConference.DataCase, async: false
 
-  alias VideoConference.AdminPortal.StreamServers.KeyEncryption
+  alias VideoConference.AdminPortal.StreamService.KeyEncryption
 
   defp with_secret(secret, fun) do
     old = Application.get_env(:video_conference, :stream_server_keys)

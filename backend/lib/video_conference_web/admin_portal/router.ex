@@ -37,13 +37,6 @@ defmodule VideoConferenceWeb.AdminPortal.Router do
       live "/known-hosts", KnownHostsLive, :index
       live "/known-hosts/new", KnownHostsLive, :new
       live "/known-hosts/:id/edit", KnownHostsLive, :edit
-      live "/stream-servers", StreamServersLive, :index
-      live "/stream-servers/new", StreamServersLive, :new
-      live "/stream-servers/:id/edit", StreamServersLive, :edit
-      live "/stream-servers/keys", PublicStreamServerKeysLive, :index
-      live "/stream-servers/keys/new", PublicStreamServerKeysLive, :new
-      live "/stream-servers/keys/generate", PublicStreamServerKeysLive, :generate
-      live "/stream-servers/keys/:id/edit", PublicStreamServerKeysLive, :edit
       live "/stream-service/apps", StreamServiceAppsLive, :index
       live "/stream-service/apps/api-keys", StreamServiceApiKeysLive, :index
 
@@ -53,13 +46,6 @@ defmodule VideoConferenceWeb.AdminPortal.Router do
       live "/admin/known-hosts", KnownHostsLive, :index
       live "/admin/known-hosts/new", KnownHostsLive, :new
       live "/admin/known-hosts/:id/edit", KnownHostsLive, :edit
-      live "/admin/stream-servers", StreamServersLive, :index
-      live "/admin/stream-servers/new", StreamServersLive, :new
-      live "/admin/stream-servers/:id/edit", StreamServersLive, :edit
-      live "/admin/stream-servers/keys", PublicStreamServerKeysLive, :index
-      live "/admin/stream-servers/keys/new", PublicStreamServerKeysLive, :new
-      live "/admin/stream-servers/keys/generate", PublicStreamServerKeysLive, :generate
-      live "/admin/stream-servers/keys/:id/edit", PublicStreamServerKeysLive, :edit
       live "/admin/stream-service/apps", StreamServiceAppsLive, :index
       live "/admin/stream-service/apps/api-keys", StreamServiceApiKeysLive, :index
     end
