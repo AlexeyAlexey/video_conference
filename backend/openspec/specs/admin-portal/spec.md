@@ -74,12 +74,12 @@ Admin portal pages SHALL only be accessible to authenticated admins. Unauthentic
 
 ### Requirement: Admin navigation
 
-Authenticated admin portal pages SHALL render a left sidebar with the portal's navigation: a link to the dashboard, a link to the known hosts page, a "Stream servers" item with a "Public keys" sub-item, a "Stream Service" item with "Apps" and "API Keys" sub-items, the signed-in admin's email, a link to the settings page, and a log out action. The admin navigation bar SHALL show the portal brand and an icon button that collapses/expands the sidebar. The log out action SHALL work without client-side JavaScript (form POST with method override to the DELETE route).
+Authenticated admin portal pages SHALL render a left sidebar with the portal's navigation: a link to the dashboard, a link to the known hosts page, a "Stream Service" item with "Apps" and "API Keys" sub-items, the signed-in admin's email, a link to the settings page, and a log out action. The admin navigation bar SHALL show the portal brand and an icon button that collapses/expands the sidebar. The log out action SHALL work without client-side JavaScript (form POST with method override to the DELETE route).
 
 #### Scenario: Navigating via the sidebar
 
 - **WHEN** an authenticated admin is on any portal page
-- **THEN** the sidebar shows a link to the dashboard, a link to the known hosts page, a "Stream servers" item with a "Public keys" sub-item, a "Stream Service" item with "Apps" and "API Keys" sub-items, the admin's email, a link to the settings page, and a log out button
+- **THEN** the sidebar shows a link to the dashboard, a link to the known hosts page, a "Stream Service" item with "Apps" and "API Keys" sub-items, the admin's email, a link to the settings page, and a log out button
 
 #### Scenario: Navigating to settings
 
