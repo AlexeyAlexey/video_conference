@@ -5,6 +5,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLiveT
   import VideoConference.StreamServerAdminPortalFixtures
 
   alias VideoConference.StreamServerAdminPortal.Applications
+  alias VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKey
 
   setup %{conn: conn} do
     admin = admin_fixture()
@@ -362,7 +363,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLiveT
     assert has_element?(lv, "#enabled-key-#{key.id}[checked]")
   end
 
-  test "the row actions menu offers Change app and Remove", %{conn: conn} do
+  test "the row actions menu offers only Remove", %{conn: conn} do
     application = application_fixture()
     key = stream_server_public_key_fixture(application)
 
@@ -373,14 +374,13 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLiveT
       )
 
     assert has_element?(lv, "#key-actions-#{key.id}")
-    assert has_element?(lv, "#key-actions-#{key.id} #change-app-#{key.id}", "Change app")
     assert has_element?(lv, "#key-actions-#{key.id} #delete-key-#{key.id}", "Remove")
+    refute has_element?(lv, "#change-app-#{key.id}")
   end
 
-  test "changes a key's application through the row menu modal", %{conn: conn} do
-    application = application_fixture(%{"name" => "source app"})
-    other = application_fixture(%{"name" => "target app"})
-    key = stream_server_public_key_fixture(application)
+  test "the add modal offers the supported algorithms with RS256 preselected",
+       %{conn: conn} do
+    application = application_fixture()
 
     {:ok, lv, _html} =
       live(
@@ -388,39 +388,54 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLiveT
         "/stream-server-admin/applications/stream-server-public-keys?application_id=#{application.id}"
       )
 
-    lv |> element("#change-app-#{key.id}") |> render_click()
-
-    assert has_element?(lv, "#change-app-modal")
-
-    lv |> element("#change-app-dropdown-button") |> render_click()
-
-    # the dropdown is searchable to simplify finding the application
-    assert has_element?(lv, "#change-app-search")
-
-    lv
-    |> element("#change-app-search")
-    |> render_change(%{"change-app_search" => "targ"})
-
-    refute has_element?(lv, "#change-app-dropdown button", "source app")
-
-    lv
-    |> element(~s|#change-app-dropdown button[phx-value-id="#{other.id}"]|)
-    |> render_click()
+    lv |> element("#add-key") |> render_click()
 
     assert has_element?(
              lv,
-             ~s|input[name="change_app[application_id]"][value="#{other.id}"]|
+             ~s|input[name="stream_server_public_key[algorithm]"][value="RS256"]|
            )
 
-    lv |> form("#change-app-form") |> render_submit()
+    lv |> element("#algorithm-dropdown-button") |> render_click()
 
-    updated = Applications.get_stream_server_public_key!(key.id)
-    assert updated.application_id == other.id
-    assert updated.key == key.key
+    for alg <- StreamServerPublicKey.supported_algorithms() do
+      assert has_element?(lv, "#algorithm-option-#{alg}", alg)
+    end
 
-    refute has_element?(lv, "#change-app-modal")
-    refute has_element?(lv, "#key-row-#{key.id}")
-    assert has_element?(lv, "#no-public-keys")
+    refute has_element?(lv, "#algorithm-option-HS256")
+  end
+
+  test "adds a key with a chosen algorithm and lists it in the algorithm column",
+       %{conn: conn} do
+    application = application_fixture()
+
+    {:ok, lv, _html} =
+      live(
+        conn,
+        "/stream-server-admin/applications/stream-server-public-keys?application_id=#{application.id}"
+      )
+
+    lv |> element("#add-key") |> render_click()
+    lv |> element("#algorithm-dropdown-button") |> render_click()
+    lv |> element("#algorithm-option-ES384") |> render_click()
+
+    assert has_element?(
+             lv,
+             ~s|input[name="stream_server_public_key[algorithm]"][value="ES384"]|
+           )
+
+    lv
+    |> form("#key-form",
+      stream_server_public_key: %{
+        "name" => "es key",
+        "key" => valid_public_key_pem(),
+        "algorithm" => "ES384"
+      }
+    )
+    |> render_submit()
+
+    [loaded] = Applications.list_stream_server_public_keys(application.id)
+    assert loaded.algorithm == "ES384"
+    assert has_element?(lv, "#key-row-#{loaded.id} td", "ES384")
   end
 
   test "has no whole-row edit control and no control that changes the public key",
@@ -467,6 +482,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLiveT
     lv |> element("#delete-key-#{key.id}") |> render_click()
 
     refute has_element?(lv, "#key-row-#{key.id}")
+    assert Applications.list_stream_server_public_keys(application.id) == []
 
     assert_raise Ecto.NoResultsError, fn ->
       Applications.get_stream_server_public_key!(key.id)

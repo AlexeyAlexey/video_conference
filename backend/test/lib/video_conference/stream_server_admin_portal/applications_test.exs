@@ -16,7 +16,6 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
     StreamServerPublicKeyWasAdded,
     StreamServerPublicKeyWasDisabled,
     StreamServerPublicKeyWasEnabled,
-    StreamServerPublicKeyWasMoved,
     StreamServerPublicKeyWasRemoved
   }
 
@@ -555,12 +554,151 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       assert {:ok, _} = Ecto.UUID.cast(key.id)
       assert key.name == "key one"
       assert key.key == valid_public_key_pem()
+      assert key.algorithm == "RS256"
+      assert key.external_id == nil
       assert key.application_id == application.id
       assert key.enabled == true
       assert key.description == "desc"
       assert key.lock_version == 1
       assert key.inserted_at
       assert key.updated_at
+    end
+
+    test "creates a key with a chosen algorithm and an external_id" do
+      application = application_fixture()
+      external_id = Ecto.UUID.generate()
+
+      {:ok, %StreamServerPublicKey{} = key} =
+        Applications.create_stream_server_public_key(%{
+          "key" => valid_public_key_pem(),
+          "algorithm" => "ES256",
+          "external_id" => external_id,
+          "application_id" => application.id
+        })
+
+      assert key.algorithm == "ES256"
+      assert key.external_id == external_id
+    end
+
+    test "rejects an unsupported algorithm" do
+      application = application_fixture()
+
+      {:error, changeset} =
+        Applications.create_stream_server_public_key(%{
+          "key" => valid_public_key_pem(),
+          "algorithm" => "HS256",
+          "application_id" => application.id
+        })
+
+      assert %{algorithm: ["is invalid"]} = errors_on(changeset)
+    end
+
+    test "enforces the external_id unique constraint per application among live keys" do
+      application = application_fixture()
+      external_id = Ecto.UUID.generate()
+      _existing = stream_server_public_key_fixture(application, %{"external_id" => external_id})
+
+      {:error, changeset} =
+        %StreamServerPublicKey{}
+        |> StreamServerPublicKey.changeset(%{
+          "key" => valid_public_key_pem(),
+          "application_id" => application.id,
+          "external_id" => external_id
+        })
+        |> PortalRepo.insert()
+
+      assert %{external_id: ["has already been taken"]} = errors_on(changeset)
+    end
+
+    test "returns the existing live key for a duplicate external_id without a new key or event" do
+      application = application_fixture()
+      external_id = Ecto.UUID.generate()
+
+      {:ok, %StreamServerPublicKey{} = key} =
+        Applications.create_stream_server_public_key(%{
+          "key" => valid_public_key_pem(),
+          "external_id" => external_id,
+          "application_id" => application.id
+        })
+
+      assert {:ok, %StreamServerPublicKey{} = again} =
+               Applications.create_stream_server_public_key(%{
+                 "key" => valid_public_key_pem(),
+                 "external_id" => external_id,
+                 "application_id" => application.id
+               })
+
+      assert again.id == key.id
+      assert Applications.list_stream_server_public_keys(application.id) |> length() == 1
+
+      assert [single] =
+               EventStore.get_events([inspect(StreamServerPublicKeyWasAdded)], 0)
+
+      assert single.stream_id == key.id
+    end
+
+    test "the same external_id under a different application creates a new key" do
+      application = application_fixture()
+      other = application_fixture()
+      external_id = Ecto.UUID.generate()
+
+      {:ok, key} =
+        Applications.create_stream_server_public_key(%{
+          "key" => valid_public_key_pem(),
+          "external_id" => external_id,
+          "application_id" => application.id
+        })
+
+      assert {:ok, other_key} =
+               Applications.create_stream_server_public_key(%{
+                 "key" => valid_public_key_pem(),
+                 "external_id" => external_id,
+                 "application_id" => other.id
+               })
+
+      assert other_key.id != key.id
+      assert other_key.application_id == other.id
+    end
+
+    test "an external_id is reusable after its key is removed" do
+      application = application_fixture()
+      external_id = Ecto.UUID.generate()
+
+      {:ok, key} =
+        Applications.create_stream_server_public_key(%{
+          "key" => valid_public_key_pem(),
+          "external_id" => external_id,
+          "application_id" => application.id
+        })
+
+      {:ok, _removed} = Applications.remove_stream_server_public_key(key)
+
+      assert {:ok, new_key} =
+               Applications.create_stream_server_public_key(%{
+                 "key" => valid_public_key_pem(),
+                 "external_id" => external_id,
+                 "application_id" => application.id
+               })
+
+      assert new_key.id != key.id
+    end
+
+    test "keys without an external_id never deduplicate" do
+      application = application_fixture()
+
+      {:ok, first} =
+        Applications.create_stream_server_public_key(%{
+          "key" => valid_public_key_pem(),
+          "application_id" => application.id
+        })
+
+      {:ok, second} =
+        Applications.create_stream_server_public_key(%{
+          "key" => valid_public_key_pem(),
+          "application_id" => application.id
+        })
+
+      assert first.id != second.id
     end
 
     test "creates a key without a name" do
@@ -643,6 +781,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
                application_id: application.id,
                name: "key one",
                key: valid_public_key_pem(),
+               algorithm: "RS256",
+               external_id: nil,
                enabled: true,
                description: "desc",
                lock_version: 1
@@ -769,6 +909,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         application_id: Ecto.UUID.generate(),
         name: "name",
         key: "pem",
+        algorithm: "ES384",
+        external_id: Ecto.UUID.generate(),
         enabled: false,
         description: "desc"
       }
@@ -779,6 +921,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
                application_id: key.application_id,
                name: "name",
                key: "pem",
+               algorithm: "ES384",
+               external_id: key.external_id,
                enabled: false,
                description: "desc",
                lock_version: 2
@@ -820,60 +964,30 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
     end
 
     test "StreamServerPublicKeyWasRemoved maps all fields from the key" do
+      deleted_at = DateTime.utc_now()
+
       key = %StreamServerPublicKey{
         id: Ecto.UUID.generate(),
         lock_version: 5,
         application_id: Ecto.UUID.generate(),
         name: "name",
         key: "pem",
-        enabled: true
+        enabled: true,
+        deleted_at: deleted_at
       }
 
       assert StreamServerPublicKeyWasRemoved.new(key) == %StreamServerPublicKeyWasRemoved{
                stream_id: key.id,
                id: key.id,
+               deleted_at: deleted_at,
                lock_version: 5
              }
-    end
-
-    test "StreamServerPublicKeyWasMoved maps applications from the pre- and post-move keys" do
-      from_application_id = Ecto.UUID.generate()
-      to_application_id = Ecto.UUID.generate()
-      key_id = Ecto.UUID.generate()
-
-      before_move = %StreamServerPublicKey{
-        id: key_id,
-        lock_version: 1,
-        application_id: from_application_id,
-        name: "name",
-        key: "pem",
-        enabled: true
-      }
-
-      after_move = %StreamServerPublicKey{
-        id: key_id,
-        lock_version: 2,
-        application_id: to_application_id,
-        name: "name",
-        key: "pem",
-        enabled: true
-      }
-
-      assert StreamServerPublicKeyWasMoved.new(before_move, after_move) ==
-               %StreamServerPublicKeyWasMoved{
-                 stream_id: key_id,
-                 id: key_id,
-                 from_application_id: from_application_id,
-                 to_application_id: to_application_id,
-                 lock_version: 2
-               }
     end
   end
 
   describe "stream server public key optimistic locking" do
     test "increments lock_version on each update" do
       application = application_fixture()
-      other = application_fixture()
       key = stream_server_public_key_fixture(application)
       assert key.lock_version == 1
 
@@ -883,15 +997,10 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       {:ok, key} = Applications.edit_stream_server_public_key_description(key.id, "desc")
       assert key.lock_version == 3
 
-      {:ok, key} =
-        Applications.move_stream_server_public_key_to_application(key.id, other.id)
-
+      {:ok, key} = Applications.disable_stream_server_public_key(key.id)
       assert key.lock_version == 4
 
-      {:ok, key} = Applications.disable_stream_server_public_key(key.id)
-      assert key.lock_version == 5
-
-      assert Applications.get_stream_server_public_key!(key.id).lock_version == 5
+      assert Applications.get_stream_server_public_key!(key.id).lock_version == 4
     end
 
     test "a stale update returns an error changeset instead of raising" do
@@ -969,64 +1078,6 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
     end
   end
 
-  describe "move_stream_server_public_key_to_application/2" do
-    test "moves the key to another application" do
-      application = application_fixture()
-      other = application_fixture()
-      key = stream_server_public_key_fixture(application)
-
-      {:ok, updated} =
-        Applications.move_stream_server_public_key_to_application(key.id, other.id)
-
-      assert updated.application_id == other.id
-
-      assert Applications.get_stream_server_public_key!(key.id).application_id == other.id
-    end
-
-    test "stores a StreamServerPublicKeyWasMoved event with both applications" do
-      application = application_fixture()
-      other = application_fixture()
-      key = stream_server_public_key_fixture(application)
-
-      {:ok, updated} =
-        Applications.move_stream_server_public_key_to_application(key.id, other.id)
-
-      assert updated.lock_version == 2
-
-      assert [stored] =
-               EventStore.get_events([inspect(StreamServerPublicKeyWasMoved)], 0)
-
-      assert stored.stream_id == key.id
-      assert stored.version == 2
-
-      assert stored.payload == %StreamServerPublicKeyWasMoved{
-               stream_id: key.id,
-               id: key.id,
-               from_application_id: application.id,
-               to_application_id: other.id,
-               lock_version: 2
-             }
-    end
-
-    test "returns an error changeset without an application and stores no event" do
-      key = stream_server_public_key_fixture(application_fixture())
-
-      {:error, changeset} =
-        Applications.move_stream_server_public_key_to_application(key.id, nil)
-
-      assert %{application_id: ["can't be blank"]} = errors_on(changeset)
-      assert EventStore.get_events([inspect(StreamServerPublicKeyWasMoved)], 0) == []
-    end
-
-    test "raises a constraint error for a nonexistent application" do
-      key = stream_server_public_key_fixture(application_fixture())
-
-      assert_raise Ecto.ConstraintError, fn ->
-        Applications.move_stream_server_public_key_to_application(key.id, Ecto.UUID.generate())
-      end
-    end
-  end
-
   describe "enable_stream_server_public_key/1 and disable_stream_server_public_key/1" do
     test "toggles the enabled flag" do
       key = stream_server_public_key_fixture(application_fixture())
@@ -1092,21 +1143,46 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
   end
 
   describe "remove_stream_server_public_key/1" do
-    test "removes the key" do
-      key = stream_server_public_key_fixture(application_fixture())
+    test "soft-deletes the key and hides it from list, get, and enabled lookups" do
+      application = application_fixture()
+      key = stream_server_public_key_fixture(application)
 
-      {:ok, _} = Applications.remove_stream_server_public_key(key)
+      {:ok, removed} = Applications.remove_stream_server_public_key(key)
+
+      assert removed.deleted_at
+      assert removed.lock_version == 2
+
+      assert PortalRepo.get(StreamServerPublicKey, key.id).deleted_at
+      assert Applications.list_stream_server_public_keys(application.id) == []
 
       assert_raise Ecto.NoResultsError, fn ->
         Applications.get_stream_server_public_key!(key.id)
       end
+
+      assert Applications.get_enabled_stream_server_public_key(application.id, key.id) ==
+               {:error, :not_found}
     end
 
-    test "stores a StreamServerPublicKeyWasRemoved event with the matched lock_version" do
+    test "removing an already-removed key fails as missing" do
+      key = stream_server_public_key_fixture(application_fixture())
+      {:ok, removed} = Applications.remove_stream_server_public_key(key)
+
+      assert_raise Ecto.NoResultsError, fn ->
+        Applications.get_stream_server_public_key!(key.id)
+      end
+
+      assert_raise Ecto.NoResultsError, fn ->
+        Applications.remove_stream_server_public_key(removed)
+      end
+    end
+
+    test "stores a StreamServerPublicKeyWasRemoved event with the incremented lock_version" do
       key = stream_server_public_key_fixture(application_fixture())
       {:ok, renamed} = Applications.rename_stream_server_public_key(key.id, "renamed")
 
-      {:ok, _} = Applications.remove_stream_server_public_key(renamed)
+      {:ok, removed} = Applications.remove_stream_server_public_key(renamed)
+
+      assert removed.lock_version == 3
 
       assert [stored] =
                EventStore.get_events([inspect(StreamServerPublicKeyWasRemoved)], 0)
@@ -1117,7 +1193,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       assert stored.payload == %StreamServerPublicKeyWasRemoved{
                stream_id: key.id,
                id: key.id,
-               lock_version: 2
+               deleted_at: removed.deleted_at,
+               lock_version: 3
              }
     end
   end

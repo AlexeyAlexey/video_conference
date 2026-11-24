@@ -12,14 +12,29 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.StreamServerPubli
 
   alias VideoConference.StreamServerAdminPortal.Applications.Application
 
+  # Mirrors the set AdminPortal.StreamService.StreamServiceSigningKey
+  # holds — the two portals do not import each other.
+  @algorithms %{
+    "RS256" => {:rsa, 2048},
+    "RS384" => {:rsa, 3072},
+    "RS512" => {:rsa, 4096},
+    "ES256" => {:ec, "P-256"},
+    "ES384" => {:ec, "P-384"},
+    "ES512" => {:ec, "P-521"},
+    "EdDSA" => {:okp, :Ed25519}
+  }
+
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
   schema "stream_server_public_keys" do
     field :name, :string
     field :key, :string
+    field :algorithm, :string, default: "RS256"
+    field :external_id, :binary_id
     field :enabled, :boolean, default: true
     field :description, :string
     field :lock_version, :integer, default: 1
+    field :deleted_at, :utc_datetime_usec
 
     belongs_to :application, Application
 
@@ -27,15 +42,35 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.StreamServerPubli
   end
 
   @doc """
+  Returns the supported JWT signing algorithms, ordered alphabetically.
+  """
+  def supported_algorithms, do: @algorithms |> Map.keys() |> Enum.sort()
+
+  @doc """
   A stream server public key changeset.
 
   Requires `key` and `application_id`. `name` is optional and not
   unique — the record's UUID is the key id that identifies it.
+  `algorithm` must be one of `supported_algorithms/0`; `external_id`
+  is an optional idempotency handle unique per application among
+  live keys.
   """
   def changeset(%__MODULE__{} = key, attrs) do
     key
-    |> cast(attrs, [:name, :key, :enabled, :description, :application_id])
+    |> cast(attrs, [
+      :name,
+      :key,
+      :algorithm,
+      :external_id,
+      :enabled,
+      :description,
+      :application_id
+    ])
     |> validate_required([:key, :application_id])
+    |> validate_inclusion(:algorithm, supported_algorithms())
+    |> unique_constraint(:external_id,
+      name: :stream_server_public_keys_application_id_external_id_index
+    )
     |> assoc_constraint(:application)
   end
 
@@ -58,14 +93,11 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.StreamServerPubli
   end
 
   @doc """
-  A changeset for moving a stream server public key to another
-  application.
+  A changeset that soft-deletes the key: sets `deleted_at`.
   """
-  def application_changeset(%__MODULE__{} = key, attrs) do
+  def delete_changeset(%__MODULE__{} = key, deleted_at) do
     key
-    |> cast(attrs, [:application_id])
-    |> validate_required([:application_id])
-    |> assoc_constraint(:application)
+    |> change(deleted_at: deleted_at)
     |> optimistic_lock(:lock_version)
   end
 

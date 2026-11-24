@@ -29,7 +29,8 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.PublicKeyController do
       json(conn, %{
         application_id: application_id,
         public_key_id: public_key_id,
-        key: key.key
+        key: key.key,
+        algorithm: key.algorithm
       })
     else
       {:error, status} -> error(conn, status)

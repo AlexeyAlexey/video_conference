@@ -136,18 +136,6 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
      )}
   end
 
-  def handle_event("change-app", %{"id" => id}, socket) do
-    socket = open_modal(socket, :change_app, id)
-    key = socket.assigns.modal_key
-
-    {:noreply,
-     assign(
-       socket,
-       :modal_form,
-       to_form(%{"application_id" => key.application_id}, as: :change_app)
-     )}
-  end
-
   def handle_event("close-modal", _params, socket) do
     {:noreply, close_modal(socket)}
   end
@@ -187,35 +175,13 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
     end
   end
 
-  def handle_event(
-        "save-application",
-        %{"change_app" => %{"application_id" => application_id}},
-        socket
-      ) do
-    case Applications.move_stream_server_public_key_to_application(
-           socket.assigns.modal_key.id,
-           application_id
-         ) do
-      {:ok, _key} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, "Stream server public key application changed")
-         |> close_modal()
-         |> assign_public_keys()}
+  def handle_info({:algorithm_picked, algorithm}, socket) do
+    changeset =
+      socket.assigns.modal_form.source
+      |> Ecto.Changeset.put_change(:algorithm, algorithm)
+      |> Map.update!(:errors, &Keyword.delete(&1, :algorithm))
 
-      {:error, _changeset} ->
-        {:noreply,
-         put_flash(socket, :error, "The stream server public key application cannot be changed")}
-    end
-  end
-
-  def handle_info({:change_app_picked, application_id}, socket) do
-    {:noreply,
-     assign(
-       socket,
-       :modal_form,
-       to_form(%{"application_id" => application_id}, as: :change_app)
-     )}
+    {:noreply, assign(socket, :modal_form, to_form(changeset))}
   end
 
   def handle_info({:filter_picked, application_id}, socket) do
@@ -248,6 +214,10 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
   defp application_options(query) do
     for application <- Applications.list_applications(search: query),
         do: {application.name, application.id}
+  end
+
+  defp algorithm_options do
+    for alg <- StreamServerPublicKey.supported_algorithms(), do: {alg, alg}
   end
 
   defp lock_version_error(form) do
@@ -355,6 +325,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
                   <th>Name</th>
                   <th>Key Id</th>
                   <th>Public key</th>
+                  <th>Algorithm</th>
                   <th>Description</th>
                   <th>Enabled</th>
                   <th></th>
@@ -402,6 +373,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
                       <.icon name="hero-eye" class="size-4" />
                     </button>
                   </td>
+                  <td class="whitespace-nowrap font-mono text-xs">{key.algorithm}</td>
                   <td class="max-w-64 break-all">
                     <div class="flex items-start gap-1">
                       <div class="min-w-0 flex-1">
@@ -474,20 +446,8 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
                         style={
                           "position-anchor:--key-actions-#{key.id}; position-try-fallbacks: flip-block"
                         }
-                        class="dropdown dropdown-end menu w-36 rounded-box border border-base-300 bg-base-100 p-2 shadow"
+                        class="dropdown dropdown-end menu w-28 rounded-box border border-base-300 bg-base-100 p-2 shadow"
                       >
-                        <li>
-                          <button
-                            type="button"
-                            id={"change-app-#{key.id}"}
-                            phx-click="change-app"
-                            phx-value-id={key.id}
-                            popovertarget={"key-actions-menu-#{key.id}"}
-                            popovertargetaction="hide"
-                          >
-                            Change app
-                          </button>
-                        </li>
                         <li>
                           <button
                             type="button"
@@ -529,6 +489,16 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
             novalidate
           >
             <.input field={@modal_form[:name]} label="Name" autocomplete="off" />
+            <.live_component
+              module={DropdownComponent}
+              id="algorithm"
+              label="Algorithm"
+              field={@modal_form[:algorithm]}
+              options={algorithm_options()}
+              placeholder="Choose an algorithm"
+              value_key="value"
+              on_change={fn v -> send(self(), {:algorithm_picked, v}) end}
+            />
             <.input
               field={@modal_form[:key]}
               type="textarea"
@@ -609,36 +579,6 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
             <p :for={msg <- lock_version_error(@modal_form)} class="text-sm text-error">
               {msg}
             </p>
-            <div class="modal-action">
-              <.button class="btn btn-primary" phx-disable-with="Saving...">Save</.button>
-            </div>
-          </.form>
-        </.modal>
-
-        <.modal
-          :if={@modal == :change_app and @modal_key}
-          id="change-app-modal"
-          title="Change app"
-        >
-          <.form
-            for={@modal_form}
-            id="change-app-form"
-            phx-submit="save-application"
-            autocomplete="off"
-            novalidate
-          >
-            <.live_component
-              module={DropdownComponent}
-              id="change-app"
-              label="Application"
-              field={@modal_form[:application_id]}
-              options={&application_options/1}
-              placeholder="Choose an application"
-              searchable
-              search_placeholder="Type to filter applications"
-              value_key="id"
-              on_change={fn id -> send(self(), {:change_app_picked, id}) end}
-            />
             <div class="modal-action">
               <.button class="btn btn-primary" phx-disable-with="Saving...">Save</.button>
             </div>

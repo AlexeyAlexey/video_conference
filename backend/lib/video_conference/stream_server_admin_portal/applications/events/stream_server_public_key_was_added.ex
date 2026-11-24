@@ -8,7 +8,18 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.StreamServerPubli
   """
   alias VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKey
 
-  defstruct [:stream_id, :id, :application_id, :name, :key, :enabled, :description, :lock_version]
+  defstruct [
+    :stream_id,
+    :id,
+    :application_id,
+    :name,
+    :key,
+    :algorithm,
+    :external_id,
+    :enabled,
+    :description,
+    :lock_version
+  ]
 
   @doc """
   Builds the event from a `%StreamServerPublicKey{}`.
@@ -20,6 +31,8 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.StreamServerPubli
       application_id: key.application_id,
       name: key.name,
       key: key.key,
+      algorithm: key.algorithm,
+      external_id: key.external_id,
       enabled: key.enabled,
       description: key.description,
       lock_version: key.lock_version

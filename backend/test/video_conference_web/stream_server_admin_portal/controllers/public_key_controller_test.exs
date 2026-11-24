@@ -44,8 +44,24 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.PublicKeyControllerTest do
       assert json_response(conn, 200) == %{
                "application_id" => application.id,
                "public_key_id" => public_key.id,
-               "key" => public_key.key
+               "key" => public_key.key,
+               "algorithm" => public_key.algorithm
              }
+    end
+
+    test "returns 404 for a removed key", %{conn: conn} do
+      %{application: application, secret: secret, public_key: public_key} =
+        assigned_server_with_key()
+
+      {:ok, _key} = Applications.remove_stream_server_public_key(public_key)
+
+      conn =
+        request(conn, secret, %{
+          "application_id" => application.id,
+          "public_key_id" => public_key.id
+        })
+
+      assert json_response(conn, 404)
     end
 
     test "rejects a request without an X-API-Key header", %{conn: conn} do
