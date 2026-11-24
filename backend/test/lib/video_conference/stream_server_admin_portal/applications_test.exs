@@ -547,6 +547,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         Applications.create_stream_server_public_key(%{
           "name" => "key one",
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "application_id" => application.id,
           "description" => "desc"
         })
@@ -572,6 +574,7 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         Applications.create_stream_server_public_key(%{
           "key" => valid_public_key_pem(),
           "algorithm" => "ES256",
+          "enabled" => true,
           "external_id" => external_id,
           "application_id" => application.id
         })
@@ -587,6 +590,7 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         Applications.create_stream_server_public_key(%{
           "key" => valid_public_key_pem(),
           "algorithm" => "HS256",
+          "enabled" => true,
           "application_id" => application.id
         })
 
@@ -602,6 +606,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         %StreamServerPublicKey{}
         |> StreamServerPublicKey.changeset(%{
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "application_id" => application.id,
           "external_id" => external_id
         })
@@ -617,6 +623,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       {:ok, %StreamServerPublicKey{} = key} =
         Applications.create_stream_server_public_key(%{
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "external_id" => external_id,
           "application_id" => application.id
         })
@@ -624,6 +632,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       assert {:ok, %StreamServerPublicKey{} = again} =
                Applications.create_stream_server_public_key(%{
                  "key" => valid_public_key_pem(),
+                 "algorithm" => "RS256",
+                 "enabled" => true,
                  "external_id" => external_id,
                  "application_id" => application.id
                })
@@ -645,6 +655,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       {:ok, key} =
         Applications.create_stream_server_public_key(%{
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "external_id" => external_id,
           "application_id" => application.id
         })
@@ -652,6 +664,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       assert {:ok, other_key} =
                Applications.create_stream_server_public_key(%{
                  "key" => valid_public_key_pem(),
+                 "algorithm" => "RS256",
+                 "enabled" => true,
                  "external_id" => external_id,
                  "application_id" => other.id
                })
@@ -667,6 +681,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       {:ok, key} =
         Applications.create_stream_server_public_key(%{
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "external_id" => external_id,
           "application_id" => application.id
         })
@@ -676,6 +692,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       assert {:ok, new_key} =
                Applications.create_stream_server_public_key(%{
                  "key" => valid_public_key_pem(),
+                 "algorithm" => "RS256",
+                 "enabled" => true,
                  "external_id" => external_id,
                  "application_id" => application.id
                })
@@ -689,12 +707,16 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       {:ok, first} =
         Applications.create_stream_server_public_key(%{
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "application_id" => application.id
         })
 
       {:ok, second} =
         Applications.create_stream_server_public_key(%{
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "application_id" => application.id
         })
 
@@ -707,6 +729,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       {:ok, %StreamServerPublicKey{} = key} =
         Applications.create_stream_server_public_key(%{
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "application_id" => application.id
         })
 
@@ -721,6 +745,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         Applications.create_stream_server_public_key(%{
           "name" => key.name,
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "application_id" => application.id
         })
 
@@ -753,6 +779,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       assert_raise Ecto.ConstraintError, fn ->
         Applications.create_stream_server_public_key(%{
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "application_id" => Ecto.UUID.generate()
         })
       end
@@ -765,6 +793,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         Applications.create_stream_server_public_key(%{
           "name" => "key one",
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "application_id" => application.id,
           "description" => "desc"
         })
@@ -796,6 +826,8 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         StreamServerPublicKey.changeset(%StreamServerPublicKey{}, %{
           "name" => "rolled back",
           "key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
           "application_id" => application.id
         })
 
@@ -810,6 +842,110 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       assert %{stream_id: ["can't be blank"]} = errors_on(error_changeset)
 
       refute PortalRepo.exists?(from(k in StreamServerPublicKey, where: k.name == "rolled back"))
+    end
+  end
+
+  describe "api_create_stream_server_public_key/2" do
+    test "creates a key applying the application_id argument" do
+      application = application_fixture()
+      other = application_fixture()
+      external_id = Ecto.UUID.generate()
+
+      {:ok, %StreamServerPublicKey{} = key} =
+        Applications.api_create_stream_server_public_key(application.id, %{
+          "public_key" => valid_public_key_pem(),
+          "algorithm" => "ES256",
+          "enabled" => false,
+          "external_id" => external_id,
+          "name" => "api key",
+          "application_id" => other.id,
+          "key" => "forged material"
+        })
+
+      assert key.application_id == application.id
+      assert key.key == valid_public_key_pem()
+      assert key.algorithm == "ES256"
+      assert key.enabled == false
+      assert key.external_id == external_id
+      assert key.name == "api key"
+    end
+
+    test "returns the existing live key for a duplicate external_id without a new event" do
+      application = application_fixture()
+      external_id = Ecto.UUID.generate()
+
+      {:ok, key} =
+        Applications.api_create_stream_server_public_key(application.id, %{
+          "public_key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
+          "external_id" => external_id
+        })
+
+      assert {:ok, again} =
+               Applications.api_create_stream_server_public_key(application.id, %{
+                 "public_key" => "different material",
+                 "algorithm" => "ES384",
+                 "enabled" => false,
+                 "external_id" => external_id
+               })
+
+      assert again.id == key.id
+      assert again.key == valid_public_key_pem()
+
+      assert [single] =
+               EventStore.get_events([inspect(StreamServerPublicKeyWasAdded)], 0)
+
+      assert single.stream_id == key.id
+    end
+
+    test "rejects missing required fields" do
+      application = application_fixture()
+
+      {:error, changeset} =
+        Applications.api_create_stream_server_public_key(application.id, %{})
+
+      assert %{
+               key: ["can't be blank"],
+               algorithm: ["can't be blank"],
+               enabled: ["can't be blank"],
+               external_id: ["can't be blank"]
+             } = errors_on(changeset)
+    end
+
+    test "rejects malformed values instead of raising" do
+      application = application_fixture()
+
+      {:error, changeset} =
+        Applications.api_create_stream_server_public_key(application.id, %{
+          "public_key" => valid_public_key_pem(),
+          "algorithm" => "HS256",
+          "enabled" => "yes",
+          "external_id" => "not-a-uuid"
+        })
+
+      assert %{
+               algorithm: ["is invalid"],
+               enabled: ["is invalid"],
+               external_id: ["is invalid"]
+             } = errors_on(changeset)
+    end
+
+    test "ignores params that are not key fields" do
+      application = application_fixture()
+
+      {:ok, key} =
+        Applications.api_create_stream_server_public_key(application.id, %{
+          "public_key" => valid_public_key_pem(),
+          "algorithm" => "RS256",
+          "enabled" => true,
+          "external_id" => Ecto.UUID.generate(),
+          "deleted_at" => "2020-01-01 00:00:00",
+          "lock_version" => 99
+        })
+
+      assert key.deleted_at == nil
+      assert key.lock_version == 1
     end
   end
 
@@ -1031,6 +1167,55 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
     end
   end
 
+  describe "get_stream_server_public_key/2" do
+    test "returns the application's key, enabled or disabled" do
+      application = application_fixture()
+      key = stream_server_public_key_fixture(application)
+      {:ok, _disabled} = Applications.disable_stream_server_public_key(key.id)
+
+      assert {:ok, %StreamServerPublicKey{enabled: false} = found} =
+               Applications.get_stream_server_public_key(application.id, key.id)
+
+      assert found.id == key.id
+    end
+
+    test "returns {:error, :not_found} for an unknown id" do
+      application = application_fixture()
+
+      assert Applications.get_stream_server_public_key(application.id, Ecto.UUID.generate()) ==
+               {:error, :not_found}
+    end
+
+    test "returns an invalid-id error for malformed ids instead of raising" do
+      application = application_fixture()
+
+      assert Applications.get_stream_server_public_key(application.id, "not-a-uuid") ==
+               {:error, :invalid_public_key_id}
+
+      assert Applications.get_stream_server_public_key("not-a-uuid", Ecto.UUID.generate()) ==
+               {:error, :invalid_application_id}
+
+      assert Applications.get_stream_server_public_key(application.id, nil) ==
+               {:error, :invalid_public_key_id}
+    end
+
+    test "returns {:error, :not_found} for a removed key" do
+      application = application_fixture()
+      key = stream_server_public_key_fixture(application)
+      {:ok, _removed} = Applications.remove_stream_server_public_key(key)
+
+      assert Applications.get_stream_server_public_key(application.id, key.id) ==
+               {:error, :not_found}
+    end
+
+    test "returns {:error, :not_found} for a key of another application" do
+      key = stream_server_public_key_fixture(application_fixture())
+
+      assert Applications.get_stream_server_public_key(application_fixture().id, key.id) ==
+               {:error, :not_found}
+    end
+  end
+
   describe "get_stream_server_public_key!/1" do
     test "returns the key" do
       key = stream_server_public_key_fixture(application_fixture())
@@ -1063,6 +1248,39 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       assert updated.key == key.key
       assert Applications.get_stream_server_public_key!(key.id).key == key.key
     end
+
+    test "the application-scoped call renames only the application's own key" do
+      application = application_fixture()
+      key = stream_server_public_key_fixture(application)
+      foreign = stream_server_public_key_fixture(application_fixture())
+      removed = stream_server_public_key_fixture(application)
+      {:ok, _} = Applications.remove_stream_server_public_key(removed)
+
+      {:ok, updated} =
+        Applications.rename_stream_server_public_key(
+          application_id: application.id,
+          id: key.id,
+          name: "renamed"
+        )
+
+      assert updated.name == "renamed"
+
+      for id <- [Ecto.UUID.generate(), foreign.id, removed.id] do
+        assert Applications.rename_stream_server_public_key(
+                 application_id: application.id,
+                 id: id,
+                 name: "nope"
+               ) == {:error, :not_found}
+      end
+
+      assert Applications.rename_stream_server_public_key(
+               application_id: application.id,
+               id: "not-a-uuid",
+               name: "nope"
+             ) == {:error, :invalid_public_key_id}
+
+      assert Applications.get_stream_server_public_key!(foreign.id).name == foreign.name
+    end
   end
 
   describe "edit_stream_server_public_key_description/2" do
@@ -1075,6 +1293,36 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
       assert updated.description == "new desc"
 
       assert Applications.get_stream_server_public_key!(key.id).description == "new desc"
+    end
+
+    test "the application-scoped call edits only the application's own key" do
+      application = application_fixture()
+      key = stream_server_public_key_fixture(application)
+      foreign = stream_server_public_key_fixture(application_fixture())
+
+      {:ok, updated} =
+        Applications.edit_stream_server_public_key_description(
+          application_id: application.id,
+          id: key.id,
+          description: "scoped desc"
+        )
+
+      assert updated.description == "scoped desc"
+
+      assert Applications.edit_stream_server_public_key_description(
+               application_id: application.id,
+               id: foreign.id,
+               description: "nope"
+             ) == {:error, :not_found}
+
+      assert Applications.edit_stream_server_public_key_description(
+               application_id: application.id,
+               id: "not-a-uuid",
+               description: "nope"
+             ) == {:error, :invalid_public_key_id}
+
+      assert Applications.get_stream_server_public_key!(foreign.id).description ==
+               foreign.description
     end
   end
 
@@ -1124,6 +1372,62 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
              }
     end
 
+    test "the application-scoped call toggles only the application's own key" do
+      application = application_fixture()
+      key = stream_server_public_key_fixture(application)
+
+      {:ok, disabled} =
+        Applications.disable_stream_server_public_key(
+          application_id: application.id,
+          id: key.id
+        )
+
+      assert disabled.enabled == false
+
+      {:ok, enabled} =
+        Applications.enable_stream_server_public_key(
+          application_id: application.id,
+          id: key.id
+        )
+
+      assert enabled.enabled == true
+    end
+
+    test "the application-scoped call returns {:error, :not_found} for missing, removed, and foreign keys" do
+      application = application_fixture()
+      foreign = stream_server_public_key_fixture(application_fixture())
+      removed = stream_server_public_key_fixture(application)
+      {:ok, _} = Applications.remove_stream_server_public_key(removed)
+
+      for id <- [Ecto.UUID.generate(), foreign.id, removed.id] do
+        assert Applications.enable_stream_server_public_key(
+                 application_id: application.id,
+                 id: id
+               ) == {:error, :not_found}
+
+        assert Applications.disable_stream_server_public_key(
+                 application_id: application.id,
+                 id: id
+               ) == {:error, :not_found}
+      end
+
+      for id <- ["not-a-uuid", 123, nil] do
+        assert Applications.enable_stream_server_public_key(
+                 application_id: application.id,
+                 id: id
+               ) == {:error, :invalid_public_key_id}
+
+        assert Applications.disable_stream_server_public_key(
+                 application_id: application.id,
+                 id: id
+               ) == {:error, :invalid_public_key_id}
+      end
+
+      assert Applications.get_stream_server_public_key!(foreign.id).enabled == true
+      assert EventStore.get_events([inspect(StreamServerPublicKeyWasEnabled)], 0) == []
+      assert EventStore.get_events([inspect(StreamServerPublicKeyWasDisabled)], 0) == []
+    end
+
     test "toggling an already-set flag still stores the event" do
       key = stream_server_public_key_fixture(application_fixture())
       assert key.enabled == true
@@ -1161,6 +1465,36 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
 
       assert Applications.get_enabled_stream_server_public_key(application.id, key.id) ==
                {:error, :not_found}
+    end
+
+    test "the application-scoped call removes only the application's own key" do
+      application = application_fixture()
+      key = stream_server_public_key_fixture(application)
+      foreign = stream_server_public_key_fixture(application_fixture())
+      removed = stream_server_public_key_fixture(application)
+      {:ok, _} = Applications.remove_stream_server_public_key(removed)
+
+      {:ok, gone} =
+        Applications.remove_stream_server_public_key(
+          application_id: application.id,
+          id: key.id
+        )
+
+      assert gone.deleted_at
+
+      for id <- [Ecto.UUID.generate(), foreign.id, removed.id, key.id] do
+        assert Applications.remove_stream_server_public_key(
+                 application_id: application.id,
+                 id: id
+               ) == {:error, :not_found}
+      end
+
+      assert Applications.remove_stream_server_public_key(
+               application_id: application.id,
+               id: "not-a-uuid"
+             ) == {:error, :invalid_public_key_id}
+
+      assert Applications.get_stream_server_public_key!(foreign.id)
     end
 
     test "removing an already-removed key fails as missing" do

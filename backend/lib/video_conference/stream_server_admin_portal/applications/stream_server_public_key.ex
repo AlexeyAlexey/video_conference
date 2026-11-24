@@ -29,9 +29,9 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.StreamServerPubli
   schema "stream_server_public_keys" do
     field :name, :string
     field :key, :string
-    field :algorithm, :string, default: "RS256"
+    field :algorithm, :string
     field :external_id, :binary_id
-    field :enabled, :boolean, default: true
+    field :enabled, :boolean
     field :description, :string
     field :lock_version, :integer, default: 1
     field :deleted_at, :utc_datetime_usec
@@ -66,12 +66,38 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.StreamServerPubli
       :description,
       :application_id
     ])
-    |> validate_required([:key, :application_id])
+    |> validate_required([:key, :application_id, :algorithm, :enabled])
     |> validate_inclusion(:algorithm, supported_algorithms())
     |> unique_constraint(:external_id,
       name: :stream_server_public_keys_application_id_external_id_index
     )
     |> assoc_constraint(:application)
+  end
+
+  @doc """
+  A changeset for creating a stream server public key through the
+  application API.
+
+  Like `changeset/2` but stricter: `external_id` is required too
+  and must be UUID-shaped. Missing or blank values report
+  `can't be blank`; malformed values report `is invalid`.
+  """
+  def api_changeset(%__MODULE__{} = key, attrs) do
+    key
+    |> changeset(attrs)
+    |> validate_required([:external_id])
+    |> validate_uuid(:external_id)
+  end
+
+  # `:binary_id` cast accepts any binary, so the UUID shape must be
+  # validated explicitly.
+  defp validate_uuid(changeset, field) do
+    validate_change(changeset, field, fn ^field, value ->
+      case Ecto.UUID.cast(value) do
+        {:ok, _uuid} -> []
+        :error -> [{field, "is invalid"}]
+      end
+    end)
   end
 
   @doc """

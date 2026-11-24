@@ -392,6 +392,46 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
   end
 
   @doc """
+  Gets a stream server public key by id belonging to the given
+  application, regardless of its `enabled` flag.
+
+  Returns `{:error, :not_found}` when the key does not exist, was
+  removed, or belongs to a different application, and
+  `{:error, :invalid_application_id}` / `{:error, :invalid_public_key_id}`
+  for malformed ids.
+  """
+  def get_stream_server_public_key(application_id, public_key_id) do
+    with {:ok, application_id} <- validate_application_id(application_id),
+         {:ok, public_key_id} <- validate_public_key_id(public_key_id),
+         %StreamServerPublicKey{} = key <-
+           Repo.one(
+             from k in StreamServerPublicKey,
+               where:
+                 k.id == ^public_key_id and k.application_id == ^application_id and
+                   is_nil(k.deleted_at)
+           ) do
+      {:ok, key}
+    else
+      {:error, _} = error -> error
+      _ -> {:error, :not_found}
+    end
+  end
+
+  defp validate_public_key_id(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> {:ok, uuid}
+      :error -> {:error, :invalid_public_key_id}
+    end
+  end
+
+  defp validate_application_id(id) do
+    case Ecto.UUID.cast(id) do
+      {:ok, uuid} -> {:ok, uuid}
+      :error -> {:error, :invalid_application_id}
+    end
+  end
+
+  @doc """
   Creates a stream server public key holding existing public key
   material. The record's generated UUID serves as its key id.
 
@@ -411,31 +451,80 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
         {:ok, existing}
 
       nil ->
-        Multi.new()
-        |> Multi.insert(
-          :stream_server_public_key,
-          StreamServerPublicKey.changeset(%StreamServerPublicKey{}, attrs)
-        )
-        |> Multi.merge(fn %{stream_server_public_key: key} ->
-          EventStore.append([StreamServerPublicKeyWasAdded.new(key)])
-        end)
-        |> Repo.transaction()
-        |> case do
-          {:error, :stream_server_public_key, %Ecto.Changeset{} = changeset, _changes} ->
-            with true <- external_id_taken?(changeset),
-                 %StreamServerPublicKey{} = existing <-
-                   live_key_by_external_id(
-                     application_id: application_id,
-                     external_id: external_id
-                   ) do
-              {:ok, existing}
-            else
-              _ -> {:error, changeset}
-            end
+        %StreamServerPublicKey{}
+        |> StreamServerPublicKey.changeset(attrs)
+        |> insert_stream_server_public_key(application_id, external_id)
+    end
+  end
 
-          result ->
-            transaction_result(result)
+  @doc """
+  Creates a stream server public key for the given application
+  through the application API.
+
+  Takes the API params shape: `application_id` is applied to the
+  record and can never come from opts, `public_key` in opts maps to
+  the `key` attribute, only `public_key`, `algorithm`, `enabled`,
+  `external_id`, `name`, and `description` are read, and the strict
+  `api_changeset` validates required fields and formats. Idempotent
+  on `external_id` like `create_stream_server_public_key/1`.
+  """
+  def api_create_stream_server_public_key(application_id, opts) do
+    changeset =
+      StreamServerPublicKey.api_changeset(
+        %StreamServerPublicKey{},
+        api_key_attrs(application_id, opts)
+      )
+
+    if changeset.valid? do
+      external_id = Ecto.Changeset.get_field(changeset, :external_id)
+
+      case live_key_by_external_id(application_id: application_id, external_id: external_id) do
+        %StreamServerPublicKey{} = existing ->
+          {:ok, existing}
+
+        nil ->
+          insert_stream_server_public_key(changeset, application_id, external_id)
+      end
+    else
+      {:error, changeset}
+    end
+  end
+
+  @api_key_params ~w(public_key algorithm enabled external_id name description)
+
+  defp api_key_attrs(application_id, opts) do
+    opts
+    |> Map.new(fn {key, value} -> {to_string(key), value} end)
+    |> Map.take(@api_key_params)
+    |> Map.new(fn
+      {"public_key", value} -> {"key", value}
+      {key, value} -> {key, value}
+    end)
+    |> Map.put("application_id", application_id)
+  end
+
+  defp insert_stream_server_public_key(changeset, application_id, external_id) do
+    Multi.new()
+    |> Multi.insert(:stream_server_public_key, changeset)
+    |> Multi.merge(fn %{stream_server_public_key: key} ->
+      EventStore.append([StreamServerPublicKeyWasAdded.new(key)])
+    end)
+    |> Repo.transaction()
+    |> case do
+      {:error, :stream_server_public_key, %Ecto.Changeset{} = error_changeset, _changes} ->
+        with true <- external_id_taken?(error_changeset),
+             %StreamServerPublicKey{} = existing <-
+               live_key_by_external_id(
+                 application_id: application_id,
+                 external_id: external_id
+               ) do
+          {:ok, existing}
+        else
+          _ -> {:error, error_changeset}
         end
+
+      result ->
+        transaction_result(result)
     end
   end
 
@@ -465,6 +554,27 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
   def rename_stream_server_public_key(id, name) do
     id
     |> get_stream_server_public_key!()
+    |> rename_stream_server_public_key_record(name)
+  end
+
+  @doc """
+  Renames a stream server public key belonging to the given
+  application.
+
+  Like `rename_stream_server_public_key/2`, but resolves the key
+  among the application's live keys only — a missing, removed, or
+  foreign key returns `{:error, :not_found}`, malformed ids return
+  `{:error, :invalid_application_id}` / `{:error, :invalid_public_key_id}`.
+  """
+  def rename_stream_server_public_key(application_id: application_id, id: id, name: name) do
+    case get_stream_server_public_key(application_id, id) do
+      {:ok, key} -> rename_stream_server_public_key_record(key, name)
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp rename_stream_server_public_key_record(key, name) do
+    key
     |> StreamServerPublicKey.name_changeset(%{"name" => name})
     |> Repo.update(stale_error_field: :lock_version)
   end
@@ -476,6 +586,31 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
   def edit_stream_server_public_key_description(id, description) do
     id
     |> get_stream_server_public_key!()
+    |> edit_stream_server_public_key_description_record(description)
+  end
+
+  @doc """
+  Updates the description of a stream server public key belonging to
+  the given application.
+
+  Like `edit_stream_server_public_key_description/2`, but resolves
+  the key among the application's live keys only — a missing,
+  removed, or foreign key returns `{:error, :not_found}`, malformed ids
+  return `{:error, :invalid_application_id}` / `{:error, :invalid_public_key_id}`.
+  """
+  def edit_stream_server_public_key_description(
+        application_id: application_id,
+        id: id,
+        description: description
+      ) do
+    case get_stream_server_public_key(application_id, id) do
+      {:ok, key} -> edit_stream_server_public_key_description_record(key, description)
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp edit_stream_server_public_key_description_record(key, description) do
+    key
     |> StreamServerPublicKey.description_changeset(%{"description" => description})
     |> Repo.update(stale_error_field: :lock_version)
   end
@@ -485,10 +620,27 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
 
   Commits the update and a `StreamServerPublicKeyWasEnabled` event on
   the key's stream in the same transaction.
-  """
-  def enable_stream_server_public_key(id) do
-    key = get_stream_server_public_key!(id)
 
+  Called with `application_id:` and `id:` keywords, resolves the key
+  among the application's live keys only — a missing, removed, or
+  foreign key returns `{:error, :not_found}`, malformed ids return
+  `{:error, :invalid_application_id}` / `{:error, :invalid_public_key_id}` — and no
+  event is appended.
+  """
+  def enable_stream_server_public_key(id) when is_binary(id) do
+    id
+    |> get_stream_server_public_key!()
+    |> enable_stream_server_public_key_event()
+  end
+
+  def enable_stream_server_public_key(application_id: application_id, id: id) do
+    case get_stream_server_public_key(application_id, id) do
+      {:ok, key} -> enable_stream_server_public_key_event(key)
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp enable_stream_server_public_key_event(key) do
     Multi.new()
     |> Multi.update(
       :stream_server_public_key,
@@ -507,10 +659,27 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
 
   Commits the update and a `StreamServerPublicKeyWasDisabled` event on
   the key's stream in the same transaction.
-  """
-  def disable_stream_server_public_key(id) do
-    key = get_stream_server_public_key!(id)
 
+  Called with `application_id:` and `id:` keywords, resolves the key
+  among the application's live keys only — a missing, removed, or
+  foreign key returns `{:error, :not_found}`, malformed ids return
+  `{:error, :invalid_application_id}` / `{:error, :invalid_public_key_id}` — and no
+  event is appended.
+  """
+  def disable_stream_server_public_key(id) when is_binary(id) do
+    id
+    |> get_stream_server_public_key!()
+    |> disable_stream_server_public_key_event()
+  end
+
+  def disable_stream_server_public_key(application_id: application_id, id: id) do
+    case get_stream_server_public_key(application_id, id) do
+      {:ok, key} -> disable_stream_server_public_key_event(key)
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp disable_stream_server_public_key_event(key) do
     Multi.new()
     |> Multi.update(
       :stream_server_public_key,
@@ -535,10 +704,26 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
   Passing an already soft-deleted key raises `Ecto.NoResultsError` —
   a removed key is reported as missing, and no second tombstone event
   is appended.
+
+  Called with `application_id:` and `id:` keywords, resolves the key
+  among the application's live keys only — a missing, removed, or
+  foreign key returns `{:error, :not_found}`, malformed ids return
+  `{:error, :invalid_application_id}` / `{:error, :invalid_public_key_id}` — and no
+  event is appended.
   """
   def remove_stream_server_public_key(%StreamServerPublicKey{deleted_at: deleted_at} = key) do
     if deleted_at, do: raise(Ecto.NoResultsError, queryable: StreamServerPublicKey)
+    remove_stream_server_public_key_record(key)
+  end
 
+  def remove_stream_server_public_key(application_id: application_id, id: id) do
+    case get_stream_server_public_key(application_id, id) do
+      {:ok, key} -> remove_stream_server_public_key_record(key)
+      {:error, error} -> {:error, error}
+    end
+  end
+
+  defp remove_stream_server_public_key_record(key) do
     Multi.new()
     |> Multi.update(
       :stream_server_public_key,

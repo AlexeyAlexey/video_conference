@@ -53,7 +53,10 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
        modal_key: nil,
        modal_form:
          to_form(
-           Applications.change_stream_server_public_key(%StreamServerPublicKey{enabled: true})
+           Applications.change_stream_server_public_key(%StreamServerPublicKey{
+             enabled: true,
+             algorithm: "RS256"
+           })
          )
      )}
   end

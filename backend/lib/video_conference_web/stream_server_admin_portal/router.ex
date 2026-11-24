@@ -30,6 +30,14 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Router do
 
     get "/connection-info", ConnectionInfoController, :show
     get "/available-countries", ConnectionInfoController, :available_countries
+
+    get "/public-keys", PublicKeysController, :index
+    post "/public-keys/add", PublicKeysController, :add
+    post "/public-keys/enable", PublicKeysController, :enable
+    post "/public-keys/disable", PublicKeysController, :disable
+    post "/public-keys/remove", PublicKeysController, :remove
+    post "/public-keys/rename", PublicKeysController, :rename
+    post "/public-keys/change-description", PublicKeysController, :change_description
   end
 
   scope "/", VideoConferenceWeb.StreamServerAdminPortal do

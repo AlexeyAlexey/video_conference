@@ -85,7 +85,9 @@ defmodule VideoConference.StreamServerAdminPortalFixtures do
       attrs
       |> Enum.into(%{
         "name" => unique_stream_server_public_key_name(),
-        "key" => valid_public_key_pem()
+        "key" => valid_public_key_pem(),
+        "algorithm" => "RS256",
+        "enabled" => true
       })
       |> Map.put("application_id", application.id)
       |> Applications.create_stream_server_public_key()
