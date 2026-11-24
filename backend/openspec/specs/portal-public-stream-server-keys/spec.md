@@ -13,20 +13,38 @@ material, and the grouped-by-application listing.
 
 The system SHALL persist each portal stream server public key in the
 portal database with: a UUID primary key, an optional `name`, a required
-`key`, a required `application_id` association to a portal application,
-an `enabled` flag defaulting to true, an optional `description`, and a
-`lock_version` integer defaulting to 1.
+`key`, a required `algorithm` defaulting to `RS256`, an optional
+`external_id` UUID, a required `application_id` association to a portal
+application, an `enabled` flag defaulting to true, an optional
+`description`, a `lock_version` integer defaulting to 1, and a nullable
+`deleted_at` timestamp.
 `name` SHALL NOT be unique. There SHALL be no `key_id` field — the
 record's primary key SHALL serve as the key id — and no `private_key`
-field — the system SHALL store only public key material. Once created,
-the `key` value SHALL be immutable: no update path SHALL change it.
+field — the system SHALL store only public key material. `algorithm`
+SHALL be one of `RS256`, `RS384`, `RS512`, `ES256`, `ES384`, `ES512`,
+or `EdDSA`. Once created, the `key` value, the `algorithm`, the
+`external_id`, and the `application_id` SHALL be immutable: no update
+path SHALL change them.
 
 #### Scenario: Creating a key with required fields
 
 - **WHEN** a portal stream server public key is created with a key and
   an application
-- **THEN** it is persisted with `enabled` true, `lock_version` 1, and a
-  generated UUID that serves as its key id
+- **THEN** it is persisted with `enabled` true, `algorithm` `RS256`,
+  `lock_version` 1, and a generated UUID that serves as its key id
+
+#### Scenario: Algorithm defaults to RS256
+
+- **WHEN** a portal stream server public key is created without an
+  algorithm
+- **THEN** it is persisted with `algorithm` `RS256`
+
+#### Scenario: Rejecting an unsupported algorithm
+
+- **WHEN** a portal stream server public key is saved with an algorithm
+  outside the supported set
+- **THEN** the operation fails and the unsupported algorithm is
+  reported
 
 #### Scenario: Key is required
 
@@ -38,6 +56,19 @@ the `key` value SHALL be immutable: no update path SHALL change it.
 - **WHEN** any update to an existing portal stream server public key is
   attempted with a different key value
 - **THEN** the stored key is unchanged
+
+#### Scenario: Algorithm is immutable
+
+- **WHEN** any update to an existing portal stream server public key is
+  attempted with a different algorithm
+- **THEN** the stored algorithm is unchanged
+
+#### Scenario: Application is immutable
+
+- **WHEN** any update to an existing portal stream server public key is
+  attempted with a different application
+- **THEN** the stored application is unchanged — a key belongs to one
+  application for its whole life
 
 #### Scenario: Name is optional
 
@@ -54,6 +85,24 @@ the `key` value SHALL be immutable: no update path SHALL change it.
 
 - **WHEN** a key is saved without an application
 - **THEN** the operation fails and the missing application is reported
+
+#### Scenario: External id is optional
+
+- **WHEN** a portal stream server public key is created without an
+  `external_id`
+- **THEN** it is persisted with `external_id` NULL
+
+#### Scenario: External id is unique per application among live keys
+
+- **WHEN** a key is created with an `external_id` already held by a
+  non-deleted key of the same application
+- **THEN** no second record with that pair is persisted
+
+#### Scenario: External id is scoped to the application
+
+- **WHEN** a key is created with an `external_id` already held by a key
+  of a different application
+- **THEN** a new key is persisted
 
 #### Scenario: Deleting an application removes its keys
 
@@ -97,7 +146,8 @@ Creating a portal stream server public key SHALL append a
 `StreamServerPublicKeyWasAdded` to the event store in the same database
 transaction as the key's insert. The event SHALL carry the created
 key's `id` as its `stream_id` and `id`, plus its `application_id`,
-`name`, `key`, `enabled`, `description`, and `lock_version` values.
+`name`, `key`, `algorithm`, `external_id`, `enabled`, `description`,
+and `lock_version` values.
 
 #### Scenario: Creation appends an added event
 
@@ -110,8 +160,9 @@ key's `id` as its `stream_id` and `id`, plus its `application_id`,
 
 - **WHEN** a stored `StreamServerPublicKeyWasAdded` is read back
 - **THEN** it contains the created key's `id` as both `stream_id` and
-  `id`, plus its `application_id`, `name`, `key`, `enabled`,
-  `description`, and `lock_version` at creation time
+  `id`, plus its `application_id`, `name`, `key`, `algorithm`,
+  `external_id`, `enabled`, `description`, and `lock_version` at
+  creation time
 
 #### Scenario: Key and event are atomic
 
@@ -139,8 +190,8 @@ be reflected in the page URL.
 
 - **WHEN** an admin picks an application in the selection control
 - **THEN** the page lists that application's keys with name, key id,
-  public key, description, and enabled columns, and the URL carries the
-  chosen application id
+  public key, algorithm, description, and enabled columns, and the URL
+  carries the chosen application id
 
 #### Scenario: Application preselected from the URL
 
@@ -225,29 +276,34 @@ be reflected in the page URL.
   a portal admin session
 - **THEN** they are redirected to the portal sign-in page
 
-### Requirement: Portal stream server public keys management
+### Requirement: Portal stream server public key management
 
-An authenticated portal admin SHALL be able to add a stream server
-public key for the selected application through a modal whose form
-shows the application read-only. The admin SHALL rename a key, edit its
-description, change its application, toggle its enabled flag, and
-remove it through per-field controls — no whole-row edit form.
-Validation errors SHALL be shown inline. The page SHALL NOT offer key
-pair generation, accept private key material, or change an existing
-key's public key value.
+An authenticated portal admin SHALL manage the selected application's
+stream server public keys through per-field controls — add through a
+modal showing the application read-only and offering an algorithm
+choice, rename, edit description, toggle enabled, and remove — with no
+whole-row edit form and no control that changes a key's application,
+public key, or algorithm. Validation errors SHALL be shown inline.
 
 #### Scenario: Adding a key through the modal
 
-- **WHEN** an admin with an application selected activates "Add key" and
-  submits a valid form with an existing public key
-- **THEN** the key is persisted under the selected application and
-  appears in the list with its UUID as the key id
+- **WHEN** an admin with an application selected activates "Add key",
+  picks an algorithm, and submits a valid form with an existing public
+  key
+- **THEN** the key is persisted under the selected application with the
+  chosen algorithm and appears in the list with its UUID as the key id
 
 #### Scenario: Add form shows the selected application
 
 - **WHEN** an admin opens the add form
 - **THEN** the selected application's name is shown read-only and no
   application picker is offered
+
+#### Scenario: Add form offers the supported algorithms
+
+- **WHEN** an admin opens the add form's algorithm choice
+- **THEN** the supported algorithms are offered and `RS256` is
+  preselected
 
 #### Scenario: Rename a key
 
@@ -270,25 +326,24 @@ key's public key value.
 #### Scenario: Row actions live in a menu
 
 - **WHEN** a portal admin clicks a key's row actions menu control
-- **THEN** a menu opens offering "Change app" and "Remove"
-
-#### Scenario: Change a key's application
-
-- **WHEN** a portal admin picks "Change app" from a key's row actions
-  menu, chooses an application in the modal's dropdown, and confirms
-- **THEN** the key is moved to the chosen application and disappears
-  from the current list
+- **THEN** a menu opens offering "Remove"
 
 #### Scenario: Remove a key
 
 - **WHEN** a portal admin picks "Remove" from a key's row actions menu
   and confirms
-- **THEN** the key is deleted and disappears from the list
+- **THEN** the key is soft-deleted and disappears from the list
 
 #### Scenario: No control changes the public key value
 
 - **WHEN** a portal admin edits any attribute of an existing key
 - **THEN** the key's stored public key value remains unchanged
+
+#### Scenario: No generation or private key input
+
+- **WHEN** an admin opens the add form
+- **THEN** no key pair generation option and no private key input is
+  offered
 
 #### Scenario: Missing key shows error
 
@@ -315,14 +370,14 @@ inside its container rather than overflowing the page.
 - **THEN** it renders inside the viewport without overflowing or being
   clipped off-screen
 
-### Requirement: Stream server public key lifecycle events
+### Requirement: Stream server public key mutation events
 
-Enable, disable, remove, and move mutations of a portal stream server
-public key SHALL each append a matching domain event —
+Enable, disable, and remove mutations of a portal stream server public
+key SHALL each append a matching domain event —
 `StreamServerPublicKeyWasEnabled`, `StreamServerPublicKeyWasDisabled`,
-`StreamServerPublicKeyWasRemoved`, `StreamServerPublicKeyWasMoved` — to
-the key's stream in the same transaction as the record change. Renames
-and description edits SHALL append no event.
+`StreamServerPublicKeyWasRemoved` — to the key's stream in the same
+transaction as the record change. Renames and description edits SHALL
+append no event.
 
 #### Scenario: Enabling a key emits an enabled event
 
@@ -341,15 +396,6 @@ and description edits SHALL append no event.
 - **WHEN** a portal stream server public key is removed
 - **THEN** a `StreamServerPublicKeyWasRemoved` event is stored on the
   key's stream as its tombstone
-
-#### Scenario: Moving a key emits a moved event with both applications
-
-- **WHEN** a portal stream server public key is moved to another
-  application
-- **THEN** a `StreamServerPublicKeyWasMoved` event is stored on the
-  key's stream carrying the source application as
-  `from_application_id` and the destination application as
-  `to_application_id`
 
 #### Scenario: Toggling an already-set flag still emits
 
@@ -371,12 +417,13 @@ and description edits SHALL append no event.
 - **THEN** no event is stored for that mutation and the key record is
   unchanged
 
-### Requirement: Stream server public key events carry lock_version
+### Requirement: Stream server public key events carry the persisted lock_version
 
 Every stream server public key event SHALL carry the key's
 `lock_version` after the mutation it describes: 1 for
-`StreamServerPublicKeyWasAdded`, the incremented value for updates, and
-the value the delete matched for `StreamServerPublicKeyWasRemoved`.
+`StreamServerPublicKeyWasAdded`, and the incremented value for
+updates — including the soft-delete write behind
+`StreamServerPublicKeyWasRemoved`.
 
 #### Scenario: Add event carries initial lock_version
 
@@ -386,12 +433,68 @@ the value the delete matched for `StreamServerPublicKeyWasRemoved`.
 
 #### Scenario: Update events carry the incremented lock_version
 
-- **WHEN** a key whose `lock_version` is N is enabled, disabled, or
-  moved to another application
+- **WHEN** a key whose `lock_version` is N is enabled or disabled
 - **THEN** the stored event's `lock_version` is N + 1
 
-#### Scenario: Removed event carries the matched lock_version
+#### Scenario: Removed event carries the incremented lock_version
 
 - **WHEN** a key whose `lock_version` is N is removed
-- **THEN** its `StreamServerPublicKeyWasRemoved` event's `lock_version`
-  is N
+- **THEN** its `StreamServerPublicKeyWasRemoved` event's
+  `lock_version` is N + 1
+
+### Requirement: Soft-deleted stream server public keys are hidden
+
+Removing a portal stream server public key SHALL set its `deleted_at`
+timestamp instead of deleting the row. Soft-deleted keys SHALL be
+excluded from the list operation, from get-by-id lookups, and from the
+enabled-key lookup that serves the public-key API — they SHALL NOT
+appear anywhere in the portal UI.
+
+#### Scenario: Removed key disappears
+
+- **WHEN** a portal stream server public key is removed
+- **THEN** its `deleted_at` is set and it no longer appears in the
+  keys list or any get-by-id lookup
+
+#### Scenario: Removed key is not served to stream servers
+
+- **WHEN** a stream server requests a public key that was removed
+- **THEN** the request is rejected as if the key did not exist
+
+#### Scenario: Removing a removed key fails
+
+- **WHEN** a remove is attempted on an already soft-deleted key
+- **THEN** the operation fails reporting the key as missing
+
+### Requirement: Stream server public key creation is idempotent by external_id
+
+Creating a portal stream server public key with an `external_id`
+matching a non-deleted key of the same application SHALL return the
+existing key — whose record id is the `key_id` — instead of inserting
+a duplicate. The idempotent hit SHALL append no event and SHALL NOT
+change the stored record. After the matching key is removed, the same
+`external_id` SHALL create a new key. Keys created without an
+`external_id` SHALL never deduplicate.
+
+#### Scenario: Duplicate external id returns the existing key
+
+- **WHEN** a create request carries an `external_id` already held by a
+  non-deleted key of the same application
+- **THEN** the existing key is returned and no second key is persisted
+
+#### Scenario: Idempotent hit appends no event
+
+- **WHEN** a create request resolves to an existing key by `external_id`
+- **THEN** no `StreamServerPublicKeyWasAdded` event is stored
+
+#### Scenario: External id is reusable after removal
+
+- **WHEN** a create request carries an `external_id` held only by a
+  soft-deleted key of the same application
+- **THEN** a new key is persisted
+
+#### Scenario: Keys without external id always create
+
+- **WHEN** two create requests carry no `external_id` for the same
+  application
+- **THEN** two distinct keys are persisted
