@@ -17,7 +17,8 @@ timestamps.
 - **WHEN** an admin submits a name, a public key, a private key, and an
   algorithm for a selected app
 - **THEN** a signing key record is created for that app with `key_id`
-  NULL and `enabled` true
+  NULL and `enabled` false (the key cannot be enabled until a `key_id`
+  is set — see the enabling requirement)
 
 #### Scenario: Algorithm defaults to RS256
 
@@ -34,7 +35,10 @@ timestamps.
 
 A signing key SHALL NOT be enabled — at creation or later — while its
 `key_id` is missing or blank, since a JWT `kid` is required for the
-stream server to pick the verifying public key.
+stream server to pick the verifying public key. At creation, a missing
+`key_id` silently forces `enabled` to false; on the per-field toggle,
+enabling without a `key_id` is rejected; clearing `key_id` on an
+enabled key disables it.
 
 #### Scenario: Enabling without a key id is rejected
 
@@ -42,11 +46,12 @@ stream server to pick the verifying public key.
 - **THEN** the write fails with an error on `key_id` and `enabled`
   stays false
 
-#### Scenario: Creating an enabled key without a key id is rejected
+#### Scenario: Creating an enabled key without a key id is disabled
 
 - **WHEN** an admin submits a new signing key with `enabled` true and
   no `key_id`
-- **THEN** the changeset reports an error on `key_id`
+- **THEN** the key is created with `enabled` forced to false and no
+  error is reported
 
 #### Scenario: Disabled key may omit the key id
 

@@ -14,6 +14,7 @@ defmodule VideoConference.AdminPortal.StreamService.StreamServiceApp do
   import Ecto.Query, only: [from: 2]
 
   alias VideoConference.AdminPortal.StreamService.StreamServiceAppApiKey
+  alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
   alias VideoConference.Repo
 
   @primary_key {:id, :binary_id, autogenerate: false}
@@ -25,6 +26,7 @@ defmodule VideoConference.AdminPortal.StreamService.StreamServiceApp do
     field :deleted_at, :utc_datetime_usec
 
     has_many :api_keys, StreamServiceAppApiKey
+    has_many :signing_keys, StreamServiceSigningKey
 
     timestamps()
   end

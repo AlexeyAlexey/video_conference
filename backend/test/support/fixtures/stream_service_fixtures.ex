@@ -7,6 +7,7 @@ defmodule VideoConference.StreamServiceFixtures do
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.AdminPortal.StreamService.StreamServiceApp
   alias VideoConference.AdminPortal.StreamService.StreamServiceAppApiKey
+  alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
 
   def unique_app_name, do: "app#{System.unique_integer([:positive])}"
 
@@ -45,5 +46,28 @@ defmodule VideoConference.StreamServiceFixtures do
       |> StreamService.create_api_key()
 
     api_key
+  end
+
+  def unique_signing_key_name, do: "skey#{System.unique_integer([:positive])}"
+
+  def valid_signing_key_attributes(app, attrs \\ %{}) do
+    Enum.into(attrs, %{
+      "name" => unique_signing_key_name(),
+      "key_id" => Ecto.UUID.generate(),
+      "algorithm" => "RS256",
+      "public_key" => "-----BEGIN PUBLIC KEY-----\nfixture\n-----END PUBLIC KEY-----",
+      "private_key" => "-----BEGIN PRIVATE KEY-----\nfixture\n-----END PRIVATE KEY-----",
+      "enabled" => true,
+      "stream_service_app_id" => app.id
+    })
+  end
+
+  def signing_key_fixture(app, attrs \\ %{}) do
+    {:ok, %StreamServiceSigningKey{} = signing_key} =
+      app
+      |> valid_signing_key_attributes(attrs)
+      |> StreamService.create_signing_key()
+
+    signing_key
   end
 end

@@ -50,11 +50,15 @@ change). `public_key`, `private_key`, `algorithm`, and
 `stream_service_app_id` are immutable after insert — a key belongs to
 one app for its whole life; removing it is the delete path.
 
-One cross-field rule rides on both `changeset` and
+One cross-field rule rides on `changeset`, `key_id_changeset`, and
 `enabled_changeset`: `enabled` may only be true when `key_id` is
 present — a JWT without `kid` is unverifiable, so a key id-less record
-can exist only while disabled. Setting `key_id` later (per-field) is
-what unlocks enabling.
+can exist only while disabled. The insert changeset and
+`key_id_changeset` enforce this by silently forcing `enabled` to false
+(decision: auto-disable on create, not an insert error);
+`enabled_changeset` instead rejects the toggle with an error on
+`key_id`, since the admin explicitly asked to enable. Setting `key_id`
+later (per-field) is what unlocks enabling.
 
 ### Encryption
 
