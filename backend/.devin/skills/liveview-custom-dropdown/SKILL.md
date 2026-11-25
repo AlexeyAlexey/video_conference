@@ -73,7 +73,7 @@ Searchable variant with an empty choice (long option lists):
 | `empty_label` | no | When set, renders an empty choice first and is the empty-value button label |
 | `searchable` | no | Renders a debounced filter input (default `false`) |
 | `search_placeholder` | no | Filter input placeholder (default `"Type to filter"`) |
-| `value_key` | no | `phx-value-*` key on option buttons (default `"value"`) |
+| `value_key` | no | `phx-value-*` key on option buttons (default `"id"`). Never `"value"` — the LV client's `extractMeta` overwrites `meta.value` with the button's own `value` property (`""`), so the picked value always arrives empty |
 
 `options` details:
 

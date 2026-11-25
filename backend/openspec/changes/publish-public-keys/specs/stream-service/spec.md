@@ -41,8 +41,9 @@ stream service API using an app's `host` as base URL and a key's
 decrypted secret sent as the `X-API-Key` header. It SHALL expose the
 remote `connection-info` (accepting 1–4 country codes) and
 `available-countries` endpoints, and the application `public-keys`
-endpoints `add`, `enable`, `disable`, and `remove`, returning response
-bodies on success and the HTTP status with error body on failure.
+endpoints `add`, `get`, `enable`, `disable`, and `remove`,
+returning response bodies on success and the HTTP status with error
+body on failure.
 
 #### Scenario: Fetching connection info
 
@@ -68,6 +69,14 @@ bodies on success and the HTTP status with error body on failure.
 - **THEN** it issues `POST` to the matching
   `/stream-server-admin/api/application/public-keys/{enable,disable,remove}`
   endpoint with the `key_id` param, and returns the response body
+
+#### Scenario: Fetching a remote public key
+
+- **WHEN** the client requests a remote public key record
+- **THEN** it issues `GET
+  https://stream.example.com/stream-server-admin/api/application/public-keys/get`
+  with the `X-API-Key` header and the `key_id` query param, and
+  returns the response body carrying the key record
 
 #### Scenario: Remote rejects the credential
 
@@ -193,68 +202,83 @@ keys SHALL keep local-only mutation behavior.
 - **WHEN** an admin confirms "Remove" on a key whose `key_id` is unset
 - **THEN** no remote call is made and the key is soft-deleted locally
 
-### Requirement: Changing or clearing the key id unpublishes the old key
+### Requirement: A published key's key id cannot be changed
 
-Saving a blank or different `key_id` on a published key SHALL ask for
-confirmation with the message "If you remove key id, key will be
-unpublished." On confirmation a repoint SHALL sync the new `key_id` to
-the key's `enabled` flag remotely, then remote-remove the old `key_id`;
-clearing SHALL remote-remove it. A remote 404 on the old key counts as
-already removed; other failures abort the edit. Saving a `key_id` on an
-unpublished key SHALL mark it published without any remote call.
+A published key's `key_id` is immutable — any different value, blank
+or repoint, is rejected with no remote call; unpublishing happens only
+by deleting the key. Setting a `key_id` — on an unpublished key or at
+key registration — SHALL be a valid UUID and fetch the remote record,
+requiring `enabled`, `algorithm`, and the public key (newlines
+ignored) to match. A mismatch is rejected — echoing both values for
+`enabled`/`algorithm`, never the key material.
 
-#### Scenario: Clearing the key id asks for confirmation
+#### Scenario: Changing a published key id is rejected
 
-- **WHEN** an admin saves the key id form with a blank value on a
-  published key
-- **THEN** a confirmation is shown with the message "If you remove key
-  id, key will be unpublished." and the `key_id` stays set until
-  confirmed
+- **WHEN** an admin saves the key id form with a different value —
+  blank or another id — on a published key
+- **THEN** the edit is rejected, no remote call is made, the `key_id`
+  stays set to the old value, and an error is surfaced
 
-#### Scenario: Repointing the key id asks for confirmation
+#### Scenario: Submitting the current value is a no-op
 
-- **WHEN** an admin saves the key id form with a different non-blank
-  value on a published key
-- **THEN** the same confirmation is shown and the `key_id` stays set to
-  the old value until confirmed
+- **WHEN** an admin saves the key id form with the value the key
+  already has
+- **THEN** the key is returned unchanged — no database write and no
+  remote call are made
 
-#### Scenario: Confirming a repoint syncs the new key
+#### Scenario: Unknown new key id aborts the edit
 
-- **WHEN** an admin confirms a repoint to a different `key_id`
-- **THEN** remote enable or disable matching the key's `enabled` flag is
-  called on the new `key_id`, the old `key_id` is remote-removed, and
-  the new value is stored
-
-#### Scenario: Confirming a clear unpublishes the old key
-
-- **WHEN** an admin confirms clearing the `key_id`
-- **THEN** the old `key_id` is remote-removed, the local `key_id` is
-  cleared, and the key is unpublished and disabled
-
-#### Scenario: Unknown new key id aborts the repoint
-
-- **WHEN** the remote enable or disable call on the new `key_id` fails
-- **THEN** the old `key_id` is kept locally and remotely untouched, and
-  an error is surfaced to the admin
-
-#### Scenario: Remote already removed still applies the edit
-
-- **WHEN** the remote remove call responds 404
-- **THEN** the submitted `key_id` value is still stored
-
-#### Scenario: Remote failure keeps the old key id
-
-- **WHEN** the remote remove call fails other than with a 404
-- **THEN** the `key_id` stays set to the old value and an error is
-  surfaced to the admin
-
-#### Scenario: Cancelling keeps the key id
-
-- **WHEN** an admin dismisses the unpublish confirmation
-- **THEN** the `key_id` is unchanged and no remote call is made
+- **WHEN** the remote record fetch on the new `key_id` fails —
+  including a 404 for an id the remote does not know
+- **THEN** the `key_id` is unchanged locally and remotely, and an error
+  is surfaced to the admin
 
 #### Scenario: Setting a key id publishes the key
 
 - **WHEN** an admin saves a non-blank `key_id` on a key that had none
-- **THEN** the `key_id` is stored, the key counts as published, and no
+- **THEN** the id's remote record is fetched — validating the id
+  remotely — its public key, `enabled` flag, and `algorithm` are
+  compared to the local record, the `key_id` is stored on a match,
+  and no other remote call is made
+
+#### Scenario: Mismatched remote values abort the edit
+
+- **WHEN** the remote record's public key, `enabled` flag, or
+  `algorithm` differs from the local record's
+- **THEN** the `key_id` is not stored, no remote mutation is made, and
+  an error is surfaced — showing both values for `enabled` and
+  `algorithm`, only the fact of the difference for the public key
+
+#### Scenario: A non-UUID key id is rejected locally
+
+- **WHEN** a `key_id` that is not a valid UUID is submitted — at key
+  registration or when setting it on an unpublished key
+- **THEN** the submission is rejected with a format error and no
   remote call is made
+
+#### Scenario: Creating a key with a key id checks the remote record
+
+- **WHEN** an admin registers a signing key with a non-blank `key_id`
+- **THEN** the remote record is fetched and its `key`, `enabled` flag,
+  and `algorithm` compared to the submitted values before insert — a
+  match creates the key; a mismatch, fetch failure, or missing
+  credential aborts with no local record and an error surfaced
+
+### Requirement: A key id is unique per app
+
+A signing key's `(stream_service_app_id, key_id)` pair SHALL be unique
+among live records — enforced by a partial unique index excluding
+soft-deleted rows and unset `key_id`s — so two live keys in the same
+app cannot point at the same remote record.
+
+#### Scenario: Duplicate key id is rejected
+
+- **WHEN** a key is created or updated with a `key_id` already held by
+  another live key in the same app
+- **THEN** the write is rejected with a `key_id` "has already been
+  taken" error and no local change is made
+
+#### Scenario: Deleted keys free their key id
+
+- **WHEN** a key holding a `key_id` is soft-deleted
+- **THEN** a new key in the same app may take that `key_id`

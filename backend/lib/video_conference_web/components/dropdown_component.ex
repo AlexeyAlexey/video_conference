@@ -42,7 +42,11 @@ defmodule VideoConferenceWeb.DropdownComponent do
     * `search_placeholder` — placeholder for the filter input (default
       `"Type to filter"`).
     * `value_key` — the `phx-value-*` key carried by each option button and
-      read back from the `"pick"` event params (default `"value"`).
+      read back from the `"pick"` event params (default `"id"`). Must not be
+      `"value"`: the LiveView client's `extractMeta` collects `phx-value-*`
+      attributes and then overwrites `meta.value` with the clicked element's
+      own `value` property — `""` on a `type="button"` — so a `"value"` key
+      always arrives empty.
     * `on_change` (required) — arity-1 callback invoked with the picked
       value (a string). Per the "Unifying LiveView and LiveComponent
       communication" pattern, the callback decides how the value reaches
@@ -84,7 +88,7 @@ defmodule VideoConferenceWeb.DropdownComponent do
       |> assign_new(:query, fn -> "" end)
       |> assign_new(:searchable, fn -> false end)
       |> assign_new(:empty_label, fn -> nil end)
-      |> assign_new(:value_key, fn -> "value" end)
+      |> assign_new(:value_key, fn -> "id" end)
       |> assign_new(:placeholder, fn -> "" end)
       |> assign_new(:search_placeholder, fn -> "Type to filter" end)
 

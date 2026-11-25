@@ -89,20 +89,17 @@ asserts enabled/removed while the remote disagrees.
 Since `key_id` presence *is* the published state, the edit-key-id control
 gains semantics rather than staying a raw field edit:
 
-- blank → non-blank: store the id; the key counts as published with no
-  remote call — the admin is asserting the remote record already exists
-  (registered out of band).
-- non-blank → blank or different id: the same confirmation modal ("If
-  you remove key id, key will be unpublished.") gates the unpublish
-  flow. For a repoint, the new `key_id` is synced first — remote
-  `enable`/`disable` matching the local `enabled` flag, which also
-  validates the id exists remotely — then the old `key_id` is
-  remote-removed, then the submitted value is stored. Clearing skips
-  the sync step. A remote 404 on the old key counts as already removed;
-  any other remote failure aborts and keeps the old `key_id` (an early
-  sync failure leaves the remote fully untouched). Clearing still
-  forces `enabled` false via the existing changeset rule, preserving
-  the unpublished ⇒ disabled invariant.
+- blank → non-blank: the new id's remote record is fetched — which
+  also validates the id exists remotely — and its public key,
+  `enabled` flag, and `algorithm` must match the local record; a
+  mismatch aborts with an error comparing both values so the admin
+  can fix the remote record first. On a match the key counts as
+  published with no other remote call.
+- non-blank → anything else: rejected outright (`:already_published`).
+  A published key's `key_id` is immutable — clearing or repointing
+  would silently destroy or orphan the old remote record, so
+  unpublishing happens only by deleting the signing key, which
+  remote-removes the record through the remote-first delete path.
 
 ### Credential resolution
 
@@ -117,9 +114,9 @@ context still returns an error rather than raising if invoked anyway.
 
 Add a `post/4` helper beside `get/4` (same `request/2` pipeline, JSON body
 params, same response mapping) and thin wrappers:
-`add_public_key(host, secret, params)`, `enable_public_key/3`,
-`disable_public_key/3`, `remove_public_key/3`. The existing `plug:` stub
-mechanism covers them in tests unchanged.
+`add_public_key(host, secret, params)`, `get_public_key/3`,
+`enable_public_key/3`, `disable_public_key/3`, `remove_public_key/3`.
+The existing `plug:` stub mechanism covers them in tests unchanged.
 
 ### Row menu and disabled tooltips
 

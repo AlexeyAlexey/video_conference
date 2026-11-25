@@ -23,6 +23,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
     socket =
       socket
       |> assign(:app, app)
+      |> assign(:app_has_enabled_api_key, app_has_enabled_api_key?(app))
       |> assign(:filter_form, to_form(%{"app_id" => selected_id(app)}, as: :filter))
       |> assign(:signing_keys, signing_keys(app))
 
@@ -34,6 +35,11 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
 
   defp selected_id(nil), do: ""
   defp selected_id(%StreamServiceApp{} = app), do: app.id
+
+  defp app_has_enabled_api_key?(nil), do: false
+
+  defp app_has_enabled_api_key?(%StreamServiceApp{} = app),
+    do: StreamService.has_enabled_api_key?(app.id)
 
   defp signing_keys(nil), do: []
   defp signing_keys(%StreamServiceApp{} = app), do: StreamService.list_signing_keys(app.id)
@@ -114,6 +120,11 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
         :algorithm,
         StreamServiceSigningKey.supported_algorithms()
       )
+      |> Ecto.Changeset.validate_change(:key_id, fn :key_id, key_id ->
+        if StreamServiceSigningKey.valid_key_id?(key_id),
+          do: [],
+          else: [key_id: "must be a valid UUID"]
+      end)
       |> Map.put(:action, :validate)
 
     {:noreply, assign(socket, :modal_form, to_form(changeset, as: :signing_key))}
@@ -150,6 +161,27 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
         # rendered back into the paste field.
         changeset = Ecto.Changeset.delete_change(changeset, :private_key)
         {:noreply, assign(socket, :modal_form, to_form(changeset, as: :signing_key))}
+
+      error ->
+        {:noreply, put_flash(socket, :error, remote_error(error))}
+    end
+  end
+
+  def handle_event("publish-key", %{"id" => id}, socket) do
+    key = StreamService.get_signing_key!(id)
+
+    case StreamService.publish_signing_key(socket.assigns.app, key) do
+      {:ok, _key} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Signing key published")
+         |> assign_signing_keys()}
+
+      {:error, %Ecto.Changeset{}} ->
+        {:noreply, put_flash(socket, :error, "The signing key cannot be published")}
+
+      error ->
+        {:noreply, put_flash(socket, :error, remote_error(error))}
     end
   end
 
@@ -167,6 +199,9 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
 
       {:error, %Ecto.Changeset{} = changeset} ->
         {:noreply, put_flash(socket, :error, enabled_error(changeset))}
+
+      error ->
+        {:noreply, put_flash(socket, :error, remote_error(error))}
     end
   end
 
@@ -207,17 +242,10 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
   end
 
   def handle_event("save-key-id", %{"key_id_form" => %{"key_id" => key_id}}, socket) do
-    case StreamService.edit_signing_key_id(socket.assigns.modal_key, key_id) do
-      {:ok, _key} ->
-        {:noreply,
-         socket
-         |> put_flash(:info, "Key ID updated")
-         |> close_modal()
-         |> assign_signing_keys()}
+    key = socket.assigns.modal_key
+    submitted = String.trim(key_id)
 
-      {:error, %Ecto.Changeset{} = changeset} ->
-        {:noreply, assign(socket, :modal_form, to_form(changeset, as: :key_id_form))}
-    end
+    store_key_id(socket, key, submitted)
   end
 
   def handle_event("reveal-key", %{"id" => id}, socket) do
@@ -247,10 +275,16 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
          |> close_modal()
          |> assign_signing_keys()}
 
-      {:error, _changeset} ->
+      {:error, %Ecto.Changeset{}} ->
         {:noreply,
          socket
          |> put_flash(:error, "The signing key cannot be removed")
+         |> close_modal()}
+
+      error ->
+        {:noreply,
+         socket
+         |> put_flash(:error, remote_error(error))
          |> close_modal()}
     end
   end
@@ -272,8 +306,36 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
     {:noreply, assign(socket, :modal_form, to_form(changeset, as: :signing_key))}
   end
 
+  defp store_key_id(socket, key, key_id) do
+    case StreamService.set_signing_key_id(key, key_id) do
+      {:ok, _key} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "Key ID updated")
+         |> close_modal()
+         |> assign_signing_keys()}
+
+      {:error, %Ecto.Changeset{}} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "The key id cannot be changed")
+         |> close_modal()}
+
+      error ->
+        {:noreply,
+         socket
+         |> put_flash(:error, remote_error(error))
+         |> close_modal()}
+    end
+  end
+
   defp close_modal(socket) do
-    assign(socket, modal: nil, modal_key: nil, modal_form: nil, modal_mode: :paste)
+    assign(socket,
+      modal: nil,
+      modal_key: nil,
+      modal_form: nil,
+      modal_mode: :paste
+    )
   end
 
   defp assign_signing_keys(socket) do
@@ -302,6 +364,40 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
     case changeset.errors[:key_id] || changeset.errors[:enabled] do
       {msg, _opts} -> msg
       _ -> "The enabled flag cannot be changed"
+    end
+  end
+
+  defp remote_error({:error, :no_enabled_api_key}), do: "No enabled API key"
+  defp remote_error({:error, :already_published}), do: "Key is already published"
+
+  defp remote_error({:error, :invalid_key_id}), do: "Key id must be a valid UUID"
+
+  defp remote_error({:error, {:remote_mismatch, :public_key}}),
+    do: "Remote server has a wrong public_key value"
+
+  defp remote_error({:error, {:remote_mismatch, field, local, remote}}),
+    do:
+      "Remote server has a wrong #{field} value (remote: #{inspect(remote)}, key: #{inspect(local)})"
+
+  defp remote_error({:error, 404, _body}),
+    do: "Remote public key not found — the key id may be stale"
+
+  defp remote_error({:error, status, _body}) when is_integer(status),
+    do: "Remote request failed (status #{status})"
+
+  defp remote_error(_error), do: "Remote request failed"
+
+  defp key_id_edit_title(key) do
+    if StreamServiceSigningKey.published?(key),
+      do: "Key is already published",
+      else: "Edit key id"
+  end
+
+  defp publish_disabled_reason(%StreamServiceSigningKey{} = key, has_credential) do
+    cond do
+      StreamServiceSigningKey.published?(key) -> "Key is already published"
+      not has_credential -> "No enabled API key"
+      true -> nil
     end
   end
 
@@ -413,16 +509,22 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
                   </td>
                   <td class="whitespace-nowrap font-mono text-xs">
                     {key.key_id || "—"}
-                    <button
-                      type="button"
-                      id={"edit-keyid-#{key.id}"}
-                      phx-click="edit-key-id"
-                      phx-value-id={key.id}
-                      class="btn btn-ghost btn-xs btn-square"
-                      title="Edit key id"
+                    <span
+                      id={"edit-keyid-wrapper-#{key.id}"}
+                      title={key_id_edit_title(key)}
+                      class="inline-block"
                     >
-                      <.icon name="hero-pencil" class="size-3.5" />
-                    </button>
+                      <button
+                        type="button"
+                        id={"edit-keyid-#{key.id}"}
+                        phx-click="edit-key-id"
+                        phx-value-id={key.id}
+                        class="btn btn-ghost btn-xs btn-square"
+                        disabled={StreamServiceSigningKey.published?(key)}
+                      >
+                        <.icon name="hero-pencil" class="size-3.5" />
+                      </button>
+                    </span>
                   </td>
                   <td class="whitespace-nowrap font-mono text-xs">{key.algorithm}</td>
                   <td>
@@ -450,15 +552,61 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
                     />
                   </td>
                   <td class="text-right whitespace-nowrap">
-                    <button
-                      id={"delete-key-#{key.id}"}
-                      type="button"
-                      phx-click="delete-key"
-                      phx-value-id={key.id}
-                      class="btn btn-ghost btn-xs text-error"
-                    >
-                      Remove
-                    </button>
+                    <div id={"key-actions-#{key.id}"} class="inline-block">
+                      <button
+                        type="button"
+                        id={"key-actions-button-#{key.id}"}
+                        popovertarget={"key-actions-menu-#{key.id}"}
+                        style={"anchor-name:--key-actions-#{key.id}"}
+                        class="btn btn-ghost btn-xs btn-square"
+                        title="Key actions"
+                      >
+                        <.icon name="hero-ellipsis-vertical" class="size-4" />
+                      </button>
+                      <ul
+                        popover
+                        id={"key-actions-menu-#{key.id}"}
+                        style={
+                          "position-anchor:--key-actions-#{key.id}; position-try-fallbacks: flip-block"
+                        }
+                        class="dropdown dropdown-end menu w-28 rounded-box border border-base-300 bg-base-100 p-2 shadow"
+                      >
+                        <% publish_reason =
+                          publish_disabled_reason(key, @app_has_enabled_api_key) %>
+                        <li class={if publish_reason, do: "disabled"}>
+                          <span
+                            id={"publish-key-wrapper-#{key.id}"}
+                            title={publish_reason}
+                            class={["block", publish_reason && "opacity-50 cursor-not-allowed"]}
+                          >
+                            <button
+                              type="button"
+                              id={"publish-key-#{key.id}"}
+                              phx-click="publish-key"
+                              phx-value-id={key.id}
+                              disabled={publish_reason != nil}
+                              popovertarget={"key-actions-menu-#{key.id}"}
+                              popovertargetaction="hide"
+                            >
+                              Publish
+                            </button>
+                          </span>
+                        </li>
+                        <li>
+                          <button
+                            type="button"
+                            id={"delete-key-#{key.id}"}
+                            phx-click="delete-key"
+                            phx-value-id={key.id}
+                            popovertarget={"key-actions-menu-#{key.id}"}
+                            popovertargetaction="hide"
+                            class="text-error"
+                          >
+                            Remove
+                          </button>
+                        </li>
+                      </ul>
+                    </div>
                   </td>
                 </tr>
               </tbody>
@@ -507,7 +655,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLive do
               field={@modal_form[:algorithm]}
               options={algorithm_options()}
               placeholder="Choose an algorithm"
-              value_key="value"
+              value_key="id"
               on_change={fn v -> send(self(), {:algorithm_picked, v}) end}
             />
             <.input

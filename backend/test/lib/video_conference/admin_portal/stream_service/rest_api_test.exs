@@ -82,4 +82,162 @@ defmodule VideoConference.AdminPortal.StreamService.RestAPITest do
                RestAPI.connection_info("https://stream.example.com", "aak_secret_value", ["us"])
     end
   end
+
+  describe "public-keys endpoints" do
+    defp echo_json_conn(conn, status \\ 200, body \\ ~s|{"key_id":"kid-1"}|) do
+      {:ok, raw_body, conn} = read_body(conn)
+
+      send(
+        self(),
+        {:request,
+         %{
+           method: conn.method,
+           request_path: conn.request_path,
+           host: conn.host,
+           x_api_key: get_req_header(conn, "x-api-key"),
+           body: Jason.decode!(raw_body)
+         }}
+      )
+
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(status, body)
+    end
+
+    test "add_public_key/3 posts the params as a JSON body" do
+      stub(&echo_json_conn/1)
+
+      params = %{
+        public_key: "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----",
+        algorithm: "RS256",
+        enabled: false,
+        name: "prod key",
+        external_id: "ext-1"
+      }
+
+      assert {:ok, %{"key_id" => "kid-1"}} =
+               RestAPI.add_public_key("https://stream.example.com", "aak_secret_value", params)
+
+      assert_received {:request, request}
+      assert request.method == "POST"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/add"
+
+      assert request.host == "stream.example.com"
+      assert request.x_api_key == ["aak_secret_value"]
+
+      assert request.body == %{
+               "public_key" => "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----",
+               "algorithm" => "RS256",
+               "enabled" => false,
+               "name" => "prod key",
+               "external_id" => "ext-1"
+             }
+    end
+
+    test "enable_public_key/3 posts the key_id" do
+      stub(&echo_json_conn/1)
+
+      assert {:ok, %{"key_id" => "kid-1"}} =
+               RestAPI.enable_public_key(
+                 "https://stream.example.com",
+                 "aak_secret_value",
+                 "kid-1"
+               )
+
+      assert_received {:request, request}
+      assert request.method == "POST"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/enable"
+
+      assert request.x_api_key == ["aak_secret_value"]
+      assert request.body == %{"key_id" => "kid-1"}
+    end
+
+    test "disable_public_key/3 posts the key_id" do
+      stub(&echo_json_conn/1)
+
+      assert {:ok, %{"key_id" => "kid-1"}} =
+               RestAPI.disable_public_key(
+                 "https://stream.example.com",
+                 "aak_secret_value",
+                 "kid-1"
+               )
+
+      assert_received {:request, request}
+      assert request.method == "POST"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/disable"
+
+      assert request.body == %{"key_id" => "kid-1"}
+    end
+
+    test "remove_public_key/3 posts the key_id" do
+      stub(&echo_json_conn/1)
+
+      assert {:ok, %{"key_id" => "kid-1"}} =
+               RestAPI.remove_public_key(
+                 "https://stream.example.com",
+                 "aak_secret_value",
+                 "kid-1"
+               )
+
+      assert_received {:request, request}
+      assert request.method == "POST"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/remove"
+
+      assert request.body == %{"key_id" => "kid-1"}
+    end
+
+    test "get_public_key/3 gets the remote key record" do
+      stub(&echo_conn(&1, 200, ~s|{"key_id":"kid-1","algorithm":"RS256","enabled":true}|))
+
+      assert {:ok, %{"enabled" => true}} =
+               RestAPI.get_public_key(
+                 "https://stream.example.com",
+                 "aak_secret_value",
+                 "kid-1"
+               )
+
+      assert_received {:request, request}
+      assert request.method == "GET"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/get"
+
+      assert request.query_string == "key_id=kid-1"
+      assert request.x_api_key == ["aak_secret_value"]
+    end
+
+    test "maps error statuses to {:error, status, body} without raising" do
+      for {status, body} <- [
+            {401, ~s|{"errors":{"detail":"Unauthorized"}}|},
+            {404, ~s|{"errors":{"detail":"Not Found"}}|}
+          ] do
+        stub(fn conn -> echo_json_conn(conn, status, body) end)
+
+        assert {:error, ^status, %{"errors" => _}} =
+                 RestAPI.add_public_key("https://stream.example.com", "aak_secret_value", %{})
+
+        assert {:error, ^status, %{"errors" => _}} =
+                 RestAPI.enable_public_key("https://stream.example.com", "aak_secret_value", "k")
+
+        assert {:error, ^status, %{"errors" => _}} =
+                 RestAPI.disable_public_key("https://stream.example.com", "aak_secret_value", "k")
+
+        assert {:error, ^status, %{"errors" => _}} =
+                 RestAPI.remove_public_key("https://stream.example.com", "aak_secret_value", "k")
+      end
+
+      stub(fn conn -> echo_conn(conn, 404, ~s|{"errors":{"detail":"Not Found"}}|) end)
+
+      assert {:error, 404, %{"errors" => _}} =
+               RestAPI.get_public_key("https://stream.example.com", "aak_secret_value", "k")
+    end
+  end
 end

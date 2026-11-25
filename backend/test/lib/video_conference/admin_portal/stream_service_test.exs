@@ -1,6 +1,8 @@
 defmodule VideoConference.AdminPortal.StreamServiceTest do
   use VideoConference.DataCase, async: false
 
+  import Plug.Conn
+
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.AdminPortal.StreamService.StreamServiceApp
   alias VideoConference.AdminPortal.StreamService.StreamServiceAppApiKey
@@ -8,6 +10,34 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
   alias VideoConference.AdminPortal.StreamService.KeyEncryption
 
   import VideoConference.StreamServiceFixtures
+
+  defp stub_remote(plug) do
+    Application.put_env(:video_conference, :stream_service_rest_api, plug: plug)
+
+    on_exit(fn ->
+      Application.delete_env(:video_conference, :stream_service_rest_api)
+    end)
+  end
+
+  defp echo_remote(conn, status \\ 200, body \\ ~s|{"key_id":"remote-key-id"}|) do
+    {:ok, raw_body, conn} = read_body(conn)
+
+    send(
+      self(),
+      {:remote_request,
+       %{
+         method: conn.method,
+         request_path: conn.request_path,
+         query_string: conn.query_string,
+         x_api_key: get_req_header(conn, "x-api-key"),
+         body: if(raw_body == "", do: nil, else: Jason.decode!(raw_body))
+       }}
+    )
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(status, body)
+  end
 
   describe "list_apps/1" do
     test "returns all non-deleted apps ordered by name" do
@@ -400,7 +430,6 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert {:ok, %StreamServiceSigningKey{} = key} =
                StreamService.create_signing_key(%{
                  "name" => "prod",
-                 "key_id" => Ecto.UUID.generate(),
                  "public_key" => "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----",
                  "private_key" => "-----BEGIN PRIVATE KEY-----\npriv\n-----END PRIVATE KEY-----",
                  "stream_service_app_id" => app.id
@@ -471,12 +500,182 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert key.key_id != nil
     end
 
+    test "create_signing_key/1 with a key_id checks the remote record first" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key_id = Ecto.UUID.generate()
+      public_pem = "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----"
+
+      stub_remote(fn conn ->
+        echo_remote(
+          conn,
+          200,
+          Jason.encode!(%{
+            "key" => public_pem,
+            "enabled" => false,
+            "algorithm" => "RS256"
+          })
+        )
+      end)
+
+      assert {:ok, %StreamServiceSigningKey{key_id: ^key_id, enabled: false}} =
+               StreamService.create_signing_key(%{
+                 "name" => "bound",
+                 "key_id" => key_id,
+                 "algorithm" => "RS256",
+                 "public_key" => public_pem,
+                 "private_key" => "priv",
+                 "enabled" => false,
+                 "stream_service_app_id" => app.id
+               })
+
+      assert_received {:remote_request, request}
+      assert request.method == "GET"
+      assert request.request_path =~ "/public-keys/get"
+      assert request.query_string == "key_id=#{key_id}"
+    end
+
+    test "create_signing_key/1 with a key_id aborts when remote values mismatch" do
+      app = app_fixture()
+      api_key_fixture(app)
+      public_pem = "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----"
+
+      stub_remote(fn conn ->
+        echo_remote(
+          conn,
+          200,
+          Jason.encode!(%{
+            "key" => public_pem,
+            "enabled" => true,
+            "algorithm" => "EdDSA"
+          })
+        )
+      end)
+
+      assert {:error, {:remote_mismatch, :algorithm, "RS256", "EdDSA"}} =
+               StreamService.create_signing_key(%{
+                 "name" => "bound",
+                 "key_id" => Ecto.UUID.generate(),
+                 "algorithm" => "RS256",
+                 "public_key" => public_pem,
+                 "private_key" => "priv",
+                 "enabled" => true,
+                 "stream_service_app_id" => app.id
+               })
+
+      assert StreamService.list_signing_keys(app.id) == []
+    end
+
+    test "create_signing_key/1 with a key_id aborts when the remote record is missing" do
+      app = app_fixture()
+      api_key_fixture(app)
+
+      stub_remote(fn conn -> echo_remote(conn, 404, ~s|{"errors":{"detail":"Not Found"}}|) end)
+
+      assert {:error, 404, _body} =
+               StreamService.create_signing_key(%{
+                 "name" => "bound",
+                 "key_id" => Ecto.UUID.generate(),
+                 "algorithm" => "RS256",
+                 "public_key" => "pub",
+                 "private_key" => "priv",
+                 "stream_service_app_id" => app.id
+               })
+
+      assert StreamService.list_signing_keys(app.id) == []
+    end
+
+    test "create_signing_key/1 rejects a key_id already taken in the app" do
+      app = app_fixture()
+      api_key_fixture(app)
+      taken = signing_key_fixture(app)
+      public_pem = "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----"
+
+      stub_remote(fn conn ->
+        echo_remote(
+          conn,
+          200,
+          Jason.encode!(%{
+            "key" => public_pem,
+            "enabled" => true,
+            "algorithm" => "RS256"
+          })
+        )
+      end)
+
+      assert {:error, changeset} =
+               StreamService.create_signing_key(%{
+                 "name" => "dup",
+                 "key_id" => taken.key_id,
+                 "algorithm" => "RS256",
+                 "public_key" => public_pem,
+                 "private_key" => "priv",
+                 "enabled" => true,
+                 "stream_service_app_id" => app.id
+               })
+
+      assert %{key_id: ["has already been taken"]} = errors_on(changeset)
+    end
+
+    test "create_signing_key/1 with a non-UUID key_id is rejected locally" do
+      app = app_fixture()
+
+      assert {:error, changeset} =
+               StreamService.create_signing_key(%{
+                 "name" => "bound",
+                 "key_id" => "asdasdasd",
+                 "algorithm" => "RS256",
+                 "public_key" => "pub",
+                 "private_key" => "priv",
+                 "stream_service_app_id" => app.id
+               })
+
+      assert %{key_id: ["must be a valid UUID"]} = errors_on(changeset)
+      assert StreamService.list_signing_keys(app.id) == []
+      refute_received {:remote_request, _request}
+    end
+
+    test "create_signing_key/1 with a key_id aborts without an enabled api key" do
+      app = app_fixture()
+
+      assert {:error, :no_enabled_api_key} =
+               StreamService.create_signing_key(%{
+                 "name" => "bound",
+                 "key_id" => Ecto.UUID.generate(),
+                 "algorithm" => "RS256",
+                 "public_key" => "pub",
+                 "private_key" => "priv",
+                 "stream_service_app_id" => app.id
+               })
+
+      assert StreamService.list_signing_keys(app.id) == []
+      refute_received {:remote_request, _request}
+    end
+
+    test "create_signing_key/1 without a key_id makes no remote call" do
+      app = app_fixture()
+
+      assert {:ok, %StreamServiceSigningKey{}} =
+               StreamService.create_signing_key(%{
+                 "name" => "unbound",
+                 "public_key" => "pub",
+                 "private_key" => "priv",
+                 "stream_service_app_id" => app.id
+               })
+
+      refute_received {:remote_request, _request}
+    end
+
     test "list_signing_keys/1 returns only the app's live keys" do
       app = app_fixture()
       other_app = app_fixture()
       key = signing_key_fixture(app, %{"name" => "mine"})
       _other = signing_key_fixture(other_app)
       deleted = signing_key_fixture(app, %{"name" => "gone"})
+      api_key_fixture(app)
+
+      stub_remote(&echo_remote/1)
+
       {:ok, _} = StreamService.delete_signing_key(deleted)
 
       assert [%StreamServiceSigningKey{id: id}] = StreamService.list_signing_keys(app.id)
@@ -485,7 +684,11 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
 
     test "get_signing_key!/1 raises for a deleted key" do
       app = app_fixture()
+      api_key_fixture(app)
       key = signing_key_fixture(app)
+
+      stub_remote(&echo_remote/1)
+
       {:ok, _} = StreamService.delete_signing_key(key)
 
       assert_raise Ecto.NoResultsError, fn -> StreamService.get_signing_key!(key.id) end
@@ -529,17 +732,41 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert updated.stream_service_app_id == key.stream_service_app_id
     end
 
-    test "edit_signing_key_id/2 clearing key_id disables an enabled key" do
+    test "edit_signing_key_id/2 rejects a non-UUID key_id" do
+      app = app_fixture()
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+
+      assert {:error, changeset} = StreamService.edit_signing_key_id(key, "asdasdasd")
+      assert %{key_id: ["must be a valid UUID"]} = errors_on(changeset)
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+    end
+
+    test "edit_signing_key_id/2 rejects a key_id already taken in the app" do
+      app = app_fixture()
+      taken = signing_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+
+      assert {:error, changeset} = StreamService.edit_signing_key_id(key, taken.key_id)
+      assert %{key_id: ["has already been taken"]} = errors_on(changeset)
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+    end
+
+    test "edit_signing_key_id/2 rejects a published key" do
       app = app_fixture()
       key = signing_key_fixture(app, %{"enabled" => true})
 
-      assert {:ok, %StreamServiceSigningKey{key_id: nil, enabled: false}} =
-               StreamService.edit_signing_key_id(key, "")
+      assert {:error, :already_published} = StreamService.edit_signing_key_id(key, "")
+
+      assert {:error, :already_published} =
+               StreamService.edit_signing_key_id(key, Ecto.UUID.generate())
     end
 
     test "enable_signing_key/1 enables a key with key_id" do
       app = app_fixture()
+      api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => false})
+
+      stub_remote(&echo_remote/1)
 
       assert {:ok, %StreamServiceSigningKey{enabled: true} = enabled} =
                StreamService.enable_signing_key(key)
@@ -558,7 +785,10 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
 
     test "disable_signing_key/1 disables a key" do
       app = app_fixture()
+      api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => true})
+
+      stub_remote(&echo_remote/1)
 
       assert {:ok, %StreamServiceSigningKey{enabled: false}} =
                StreamService.disable_signing_key(key.id)
@@ -566,7 +796,10 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
 
     test "delete_signing_key/1 soft-deletes and wipes the private key" do
       app = app_fixture()
+      api_key_fixture(app)
       key = signing_key_fixture(app)
+
+      stub_remote(&echo_remote/1)
 
       assert {:ok, %StreamServiceSigningKey{} = deleted} =
                StreamService.delete_signing_key(key)
@@ -610,7 +843,6 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
                StreamService.generate_signing_key(%{
                  "name" => "generated",
                  "algorithm" => "ES256",
-                 "key_id" => Ecto.UUID.generate(),
                  "stream_service_app_id" => app.id
                })
 
@@ -619,6 +851,33 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert key.private_key != nil
       assert {:ok, private_pem} = KeyEncryption.decrypt(key.private_key)
       assert private_pem =~ "-----BEGIN"
+    end
+
+    test "generate_signing_key/1 with a key_id checks the remote record first" do
+      app = app_fixture()
+      api_key_fixture(app)
+
+      stub_remote(fn conn ->
+        echo_remote(
+          conn,
+          200,
+          Jason.encode!(%{
+            "key" => "different public key",
+            "enabled" => true,
+            "algorithm" => "ES256"
+          })
+        )
+      end)
+
+      assert {:error, {:remote_mismatch, :public_key}} =
+               StreamService.generate_signing_key(%{
+                 "name" => "generated",
+                 "algorithm" => "ES256",
+                 "key_id" => Ecto.UUID.generate(),
+                 "stream_service_app_id" => app.id
+               })
+
+      assert StreamService.list_signing_keys(app.id) == []
     end
 
     test "generate_signing_key/1 rejects an unsupported algorithm" do
@@ -646,6 +905,472 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
         assert row.deleted_at != nil
         assert row.private_key == nil
       end
+    end
+  end
+
+  describe "publish_signing_key/2" do
+    test "publishes the public key and stores the returned key_id" do
+      app = app_fixture()
+      api_key_fixture(app, %{"api_key" => "aak_publish_secret"})
+
+      key =
+        signing_key_fixture(app, %{
+          "key_id" => nil,
+          "enabled" => false,
+          "name" => "prod key"
+        })
+
+      remote_key_id = Ecto.UUID.generate()
+
+      stub_remote(fn conn -> echo_remote(conn, 200, Jason.encode!(%{key_id: remote_key_id})) end)
+
+      assert {:ok, %StreamServiceSigningKey{} = published} =
+               StreamService.publish_signing_key(app, key)
+
+      assert published.key_id == remote_key_id
+      assert StreamService.get_signing_key!(key.id).key_id == remote_key_id
+
+      assert_received {:remote_request, request}
+      assert request.method == "POST"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/add"
+
+      assert request.x_api_key == ["aak_publish_secret"]
+
+      assert request.body == %{
+               "public_key" => key.public_key,
+               "algorithm" => key.algorithm,
+               "enabled" => false,
+               "name" => "prod key",
+               "external_id" => key.id
+             }
+    end
+
+    test "carries no private key material in the request" do
+      app = app_fixture()
+      api_key_fixture(app)
+
+      key =
+        signing_key_fixture(app, %{
+          "key_id" => nil,
+          "enabled" => false,
+          "private_key" => "-----BEGIN PRIVATE KEY-----\nsecretpriv\n-----END PRIVATE KEY-----"
+        })
+
+      stub_remote(fn conn ->
+        echo_remote(conn, 200, Jason.encode!(%{key_id: Ecto.UUID.generate()}))
+      end)
+
+      assert {:ok, _key} = StreamService.publish_signing_key(app, key)
+
+      assert_received {:remote_request, request}
+      refute Map.has_key?(request.body, "private_key")
+
+      refute request.body |> Map.values() |> Enum.join() =~ "PRIVATE KEY"
+    end
+
+    test "a retry re-sends external_id so the remote returns the same key_id" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
+      remote_key_id = Ecto.UUID.generate()
+
+      stub_remote(fn conn -> echo_remote(conn, 200, Jason.encode!(%{key_id: remote_key_id})) end)
+
+      assert {:ok, %{key_id: ^remote_key_id}} = StreamService.publish_signing_key(app, key)
+
+      # A retry holding the stale pre-publish copy hits the remote
+      # again; the same external_id lets the remote return the existing
+      # key_id instead of creating a duplicate record.
+      assert {:error, %Ecto.Changeset{} = changeset} =
+               StreamService.publish_signing_key(app, key)
+
+      assert %{lock_version: [_ | _]} = errors_on(changeset)
+
+      assert_received {:remote_request, retry}
+      assert retry.body["external_id"] == key.id
+    end
+
+    test "an already published key is not re-published" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app)
+
+      stub_remote(&echo_remote/1)
+
+      assert {:error, :already_published} = StreamService.publish_signing_key(app, key)
+      refute_received {:remote_request, _request}
+    end
+
+    test "fails without an enabled API key and leaves the key untouched" do
+      app = app_fixture()
+      _disabled = api_key_fixture(app, %{"enabled" => false})
+      key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
+
+      stub_remote(&echo_remote/1)
+
+      assert {:error, :no_enabled_api_key} = StreamService.publish_signing_key(app, key)
+
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+      refute_received {:remote_request, _request}
+    end
+
+    test "returns the remote error and leaves key_id unset" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
+
+      stub_remote(fn conn -> echo_remote(conn, 401, ~s|{"errors":{"detail":"Unauthorized"}}|) end)
+
+      assert {:error, 401, %{"errors" => _}} = StreamService.publish_signing_key(app, key)
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+    end
+  end
+
+  describe "remote-synchronized enable/disable" do
+    test "enabling a published key calls remote enable first" do
+      app = app_fixture()
+      api_key_fixture(app, %{"api_key" => "aak_toggle_secret"})
+      key = signing_key_fixture(app, %{"enabled" => false})
+
+      stub_remote(fn conn -> echo_remote(conn, 200, Jason.encode!(%{key_id: key.key_id})) end)
+
+      assert {:ok, %StreamServiceSigningKey{enabled: true}} =
+               StreamService.enable_signing_key(key)
+
+      assert_received {:remote_request, request}
+      assert request.method == "POST"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/enable"
+
+      assert request.x_api_key == ["aak_toggle_secret"]
+      assert request.body == %{"key_id" => key.key_id}
+      assert StreamService.get_signing_key!(key.id).enabled == true
+    end
+
+    test "disabling a published key calls remote disable first" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => true})
+
+      stub_remote(fn conn -> echo_remote(conn, 200, Jason.encode!(%{key_id: key.key_id})) end)
+
+      assert {:ok, %StreamServiceSigningKey{enabled: false}} =
+               StreamService.disable_signing_key(key)
+
+      assert_received {:remote_request, request}
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/disable"
+
+      assert request.body == %{"key_id" => key.key_id}
+      assert StreamService.get_signing_key!(key.id).enabled == false
+    end
+
+    test "remote failure leaves enabled and key_id untouched" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => false})
+
+      stub_remote(fn conn -> echo_remote(conn, 500, ~s|{"errors":{"detail":"boom"}}|) end)
+
+      assert {:error, 500, %{"errors" => _}} = StreamService.enable_signing_key(key)
+
+      reloaded = StreamService.get_signing_key!(key.id)
+      assert reloaded.enabled == false
+      assert reloaded.key_id == key.key_id
+    end
+
+    test "a remote 404 leaves enabled and key_id untouched" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => false})
+
+      stub_remote(fn conn -> echo_remote(conn, 404, ~s|{"errors":{"detail":"Not Found"}}|) end)
+
+      assert {:error, 404, _body} = StreamService.enable_signing_key(key)
+
+      reloaded = StreamService.get_signing_key!(key.id)
+      assert reloaded.enabled == false
+      assert reloaded.key_id == key.key_id
+    end
+
+    test "unpublished keys keep local-only behavior" do
+      app = app_fixture()
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+
+      stub_remote(&echo_remote/1)
+
+      assert {:error, changeset} = StreamService.enable_signing_key(key)
+      assert %{key_id: [_ | _]} = errors_on(changeset)
+
+      assert {:ok, %StreamServiceSigningKey{enabled: false}} =
+               StreamService.disable_signing_key(key)
+
+      refute_received {:remote_request, _request}
+    end
+  end
+
+  describe "remote-synchronized removal" do
+    test "removes the remote public key before the local soft-delete" do
+      app = app_fixture()
+      api_key_fixture(app, %{"api_key" => "aak_remove_secret"})
+      key = signing_key_fixture(app)
+
+      stub_remote(fn conn -> echo_remote(conn, 200, Jason.encode!(%{key_id: key.key_id})) end)
+
+      assert {:ok, %StreamServiceSigningKey{} = deleted} =
+               StreamService.delete_signing_key(key)
+
+      assert deleted.deleted_at != nil
+
+      assert_received {:remote_request, request}
+      assert request.method == "POST"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/remove"
+
+      assert request.x_api_key == ["aak_remove_secret"]
+      assert request.body == %{"key_id" => key.key_id}
+
+      row = Repo.get(StreamServiceSigningKey, key.id)
+      assert row.deleted_at != nil
+      assert row.private_key == nil
+    end
+
+    test "a remote 404 still deletes locally" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app)
+
+      stub_remote(fn conn -> echo_remote(conn, 404, ~s|{"errors":{"detail":"Not Found"}}|) end)
+
+      assert {:ok, %StreamServiceSigningKey{}} = StreamService.delete_signing_key(key)
+      assert Repo.get(StreamServiceSigningKey, key.id).deleted_at != nil
+    end
+
+    test "a remote failure aborts the delete and keeps the key" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app)
+
+      stub_remote(fn conn -> echo_remote(conn, 500, ~s|{"errors":{"detail":"boom"}}|) end)
+
+      assert {:error, 500, _body} = StreamService.delete_signing_key(key)
+
+      row = Repo.get(StreamServiceSigningKey, key.id)
+      assert row.deleted_at == nil
+      assert row.private_key != nil
+    end
+
+    test "unpublished keys delete locally with no remote call" do
+      app = app_fixture()
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+
+      stub_remote(&echo_remote/1)
+
+      assert {:ok, %StreamServiceSigningKey{}} = StreamService.delete_signing_key(key)
+      assert Repo.get(StreamServiceSigningKey, key.id).deleted_at != nil
+      refute_received {:remote_request, _request}
+    end
+  end
+
+  describe "set_signing_key_id/2" do
+    test "an unchanged key_id returns the key without writing" do
+      app = app_fixture()
+      key = signing_key_fixture(app)
+
+      stub_remote(&echo_remote/1)
+
+      assert {:ok, %StreamServiceSigningKey{} = updated} =
+               StreamService.set_signing_key_id(key, key.key_id)
+
+      assert updated == key
+      assert updated.lock_version == key.lock_version
+
+      refute_received {:remote_request, _request}
+    end
+
+    test "a non-UUID key_id is rejected without a remote call" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+
+      stub_remote(&echo_remote/1)
+
+      assert {:error, :invalid_key_id} =
+               StreamService.set_signing_key_id(key, "asdasdasd")
+
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+
+      refute_received {:remote_request, _request}
+    end
+
+    test "a repoint on a published key is rejected" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => true})
+      new_key_id = Ecto.UUID.generate()
+
+      stub_remote(&echo_remote/1)
+
+      assert {:error, :already_published} =
+               StreamService.set_signing_key_id(key, new_key_id)
+
+      assert StreamService.get_signing_key!(key.id).key_id == key.key_id
+
+      refute_received {:remote_request, _request}
+    end
+
+    test "a mismatched remote public key aborts" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+      new_key_id = Ecto.UUID.generate()
+
+      stub_remote(fn conn ->
+        echo_remote(
+          conn,
+          200,
+          Jason.encode!(%{
+            "key" => "other public key",
+            "enabled" => false,
+            "algorithm" => "RS256"
+          })
+        )
+      end)
+
+      assert {:error, {:remote_mismatch, :public_key}} =
+               StreamService.set_signing_key_id(key, new_key_id)
+
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+    end
+
+    test "a mismatched remote algorithm aborts" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+      new_key_id = Ecto.UUID.generate()
+
+      stub_remote(fn conn ->
+        echo_remote(
+          conn,
+          200,
+          Jason.encode!(%{
+            "key" => key.public_key,
+            "enabled" => false,
+            "algorithm" => "EdDSA"
+          })
+        )
+      end)
+
+      assert {:error, {:remote_mismatch, :algorithm, "RS256", "EdDSA"}} =
+               StreamService.set_signing_key_id(key, new_key_id)
+
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+
+      assert_received {:remote_request, status_request}
+      assert status_request.request_path =~ "/get"
+
+      refute_received {:remote_request, _request}
+    end
+
+    test "a mismatched remote enabled flag aborts" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+      new_key_id = Ecto.UUID.generate()
+
+      stub_remote(fn conn ->
+        echo_remote(
+          conn,
+          200,
+          Jason.encode!(%{
+            "key" => key.public_key,
+            "enabled" => true,
+            "algorithm" => "RS256"
+          })
+        )
+      end)
+
+      assert {:error, {:remote_mismatch, :enabled, false, true}} =
+               StreamService.set_signing_key_id(key, new_key_id)
+
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+    end
+
+    test "clearing a published key_id is rejected" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => true})
+
+      stub_remote(&echo_remote/1)
+
+      assert {:error, :already_published} =
+               StreamService.set_signing_key_id(key, "")
+
+      assert StreamService.get_signing_key!(key.id).key_id == key.key_id
+
+      refute_received {:remote_request, _request}
+    end
+
+    test "setting a key_id on an unpublished key stores it when the remote record matches" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+      new_key_id = Ecto.UUID.generate()
+
+      stub_remote(fn conn ->
+        echo_remote(
+          conn,
+          200,
+          Jason.encode!(%{
+            # Newlines are ignored when comparing public keys
+            "key" => String.replace(key.public_key, "\n", ""),
+            "enabled" => false,
+            "algorithm" => "RS256"
+          })
+        )
+      end)
+
+      assert {:ok, %StreamServiceSigningKey{} = updated} =
+               StreamService.set_signing_key_id(key, new_key_id)
+
+      assert updated.key_id == new_key_id
+      assert updated.enabled == false
+      assert updated.algorithm == "RS256"
+
+      assert_received {:remote_request, request}
+      assert request.method == "GET"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/public-keys/get"
+
+      refute_received {:remote_request, _request}
+    end
+
+    test "an unknown key_id on an unpublished key aborts and leaves it unpublished" do
+      app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+      new_key_id = Ecto.UUID.generate()
+
+      stub_remote(fn conn -> echo_remote(conn, 404, ~s|{"errors":{"detail":"Not Found"}}|) end)
+
+      assert {:error, 404, _body} = StreamService.set_signing_key_id(key, new_key_id)
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+    end
+
+    test "setting a key_id without an enabled API key aborts" do
+      app = app_fixture()
+      key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
+
+      assert {:error, :no_enabled_api_key} =
+               StreamService.set_signing_key_id(key, Ecto.UUID.generate())
+
+      assert StreamService.get_signing_key!(key.id).key_id == nil
     end
   end
 end

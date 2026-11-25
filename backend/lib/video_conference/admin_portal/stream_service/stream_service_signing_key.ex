@@ -64,6 +64,21 @@ defmodule VideoConference.AdminPortal.StreamService.StreamServiceSigningKey do
   def jose_key_params(algorithm), do: Map.fetch!(@algorithms, algorithm)
 
   @doc """
+  Returns whether the key is published — its `key_id` links to the
+  matching public-key record on the remote stream service.
+  """
+  def published?(%__MODULE__{key_id: key_id}), do: not is_nil(key_id)
+
+  @doc """
+  Returns whether a `key_id` value is a well-formed UUID — the shape of
+  the remote stream server public key ids it points at.
+  """
+  def valid_key_id?(value) when is_binary(value),
+    do: match?({:ok, _}, Ecto.UUID.cast(value))
+
+  def valid_key_id?(_value), do: false
+
+  @doc """
   A changeset for registering a signing key pair.
 
   Requires `name`, `algorithm`, `public_key`, `private_key` (plaintext —
@@ -85,9 +100,13 @@ defmodule VideoConference.AdminPortal.StreamService.StreamServiceSigningKey do
     |> validate_required([:name, :algorithm, :public_key, :private_key, :stream_service_app_id])
     |> validate_inclusion(:algorithm, supported_algorithms())
     |> normalize_key_id()
+    |> validate_key_id_uuid()
     |> put_encrypted_private_key()
     |> disable_without_key_id()
     |> assoc_constraint(:stream_service_app)
+    |> unique_constraint(:key_id,
+      name: :stream_service_signing_keys_stream_service_app_id_key_id_index
+    )
   end
 
   @doc """
@@ -110,7 +129,11 @@ defmodule VideoConference.AdminPortal.StreamService.StreamServiceSigningKey do
     key
     |> cast(attrs, [:key_id])
     |> normalize_key_id()
+    |> validate_key_id_uuid()
     |> disable_without_key_id()
+    |> unique_constraint(:key_id,
+      name: :stream_service_signing_keys_stream_service_app_id_key_id_index
+    )
     |> optimistic_lock(:lock_version)
   end
 
@@ -147,6 +170,12 @@ defmodule VideoConference.AdminPortal.StreamService.StreamServiceSigningKey do
       _ ->
         changeset
     end
+  end
+
+  defp validate_key_id_uuid(changeset) do
+    validate_change(changeset, :key_id, fn :key_id, key_id ->
+      if valid_key_id?(key_id), do: [], else: [key_id: "must be a valid UUID"]
+    end)
   end
 
   defp disable_without_key_id(changeset) do

@@ -31,15 +31,19 @@ endpoints, so the admin portal can publish and manage public keys itself.
   existing local soft-delete (which wipes the private key). A remote 404
   counts as already removed and the delete proceeds; any other remote
   failure aborts the delete with an error.
-- Manual `key_id` edits follow the same published definition: saving a
-  `key_id` on an unpublished key marks it published with no remote call,
-  while clearing or changing it on a published key asks for confirmation
-  ("If you remove key id, key will be unpublished."). A repoint syncs the
-  new `key_id` to the key's `enabled` flag remotely, then remote-removes
-  the old `key_id` before storing the new value; clearing just
-  remote-removes the old `key_id`.
+- Manual `key_id` edits follow the same published definition: setting a
+  `key_id` from blank fetches the new id's remote record and requires
+  its public key (newlines ignored), `enabled` flag, and `algorithm`
+  to match the local record — a mismatch is rejected, echoing values
+  only for `enabled`/`algorithm` — while any
+  change on a published key, clearing or repointing, is rejected; a
+  published key's `key_id` is immutable and unpublishing happens only
+  by deleting the key.
+- The remote application API gains `GET /api/application/public-keys/get`
+  returning `%{key_id, key, name, description, algorithm, external_id,
+  enabled}` for a live key.
 - `StreamService.RestAPI` gains POST support and public-keys client
-  functions (`add`, `enable`, `disable`, `remove`).
+  functions (`add`, `get`, `enable`, `disable`, `remove`).
 - Signing private keys are never decrypted for or included in any
   request — publish transmits only `public_key`; the `aak_` credential
   is the sole decrypted secret and travels only in the `X-API-Key`

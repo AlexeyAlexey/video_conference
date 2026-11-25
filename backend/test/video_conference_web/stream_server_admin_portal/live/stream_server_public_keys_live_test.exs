@@ -158,6 +158,32 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLiveT
     assert has_element?(lv, "#key-row-#{loaded.id} td", loaded.id)
   end
 
+  test "picking an algorithm in the add modal updates the dropdown label",
+       %{conn: conn} do
+    application = application_fixture()
+
+    {:ok, lv, _html} =
+      live(
+        conn,
+        "/stream-server-admin/applications/stream-server-public-keys?application_id=#{application.id}"
+      )
+
+    lv |> element("#add-key") |> render_click()
+
+    assert has_element?(lv, "#algorithm-dropdown-button", "RS256")
+
+    lv |> element("#algorithm-dropdown-button") |> render_click()
+    lv |> element("#algorithm-option-EdDSA") |> render_click()
+
+    assert has_element?(lv, "#algorithm-dropdown-button", "EdDSA")
+
+    lv
+    |> form("#key-form", stream_server_public_key: %{"name" => "typed name"})
+    |> render_change()
+
+    assert has_element?(lv, "#algorithm-dropdown-button", "EdDSA")
+  end
+
   test "shows an inline error when the public key is missing", %{conn: conn} do
     application = application_fixture()
 

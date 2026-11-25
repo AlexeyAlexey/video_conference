@@ -32,6 +32,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Router do
     get "/available-countries", ConnectionInfoController, :available_countries
 
     get "/public-keys", PublicKeysController, :index
+    get "/public-keys/get", PublicKeysController, :get
     post "/public-keys/add", PublicKeysController, :add
     post "/public-keys/enable", PublicKeysController, :enable
     post "/public-keys/disable", PublicKeysController, :disable

@@ -8,6 +8,7 @@ defmodule VideoConference.StreamServiceFixtures do
   alias VideoConference.AdminPortal.StreamService.StreamServiceApp
   alias VideoConference.AdminPortal.StreamService.StreamServiceAppApiKey
   alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
+  alias VideoConference.Repo
 
   def unique_app_name, do: "app#{System.unique_integer([:positive])}"
 
@@ -62,11 +63,14 @@ defmodule VideoConference.StreamServiceFixtures do
     })
   end
 
+  # Inserts directly: `create_signing_key/1` checks a non-blank `key_id`
+  # against the remote service, which fixtures bypass — the fixture's
+  # `key_id` does not point at a real remote record.
   def signing_key_fixture(app, attrs \\ %{}) do
     {:ok, %StreamServiceSigningKey{} = signing_key} =
-      app
-      |> valid_signing_key_attributes(attrs)
-      |> StreamService.create_signing_key()
+      %StreamServiceSigningKey{}
+      |> StreamServiceSigningKey.changeset(valid_signing_key_attributes(app, attrs))
+      |> Repo.insert()
 
     signing_key
   end

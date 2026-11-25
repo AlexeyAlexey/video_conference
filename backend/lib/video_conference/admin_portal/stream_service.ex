@@ -17,6 +17,7 @@ defmodule VideoConference.AdminPortal.StreamService do
   alias VideoConference.AdminPortal.StreamService.KeyEncryption
 
   alias VideoConference.AdminPortal.StreamService.{
+    RestAPI,
     StreamServiceApp,
     StreamServiceAppApiKey,
     StreamServiceSigningKey
@@ -243,6 +244,43 @@ defmodule VideoConference.AdminPortal.StreamService do
 
   def decrypt_api_key(%StreamServiceAppApiKey{}), do: :error
 
+  @doc """
+  Returns whether the app has a live enabled API key — the credential
+  used for remote stream service calls on the app's behalf.
+  """
+  def has_enabled_api_key?(stream_service_app_id) do
+    Repo.exists?(
+      from k in StreamServiceAppApiKey,
+        where:
+          k.stream_service_app_id == ^stream_service_app_id and is_nil(k.deleted_at) and
+            k.enabled == true
+    )
+  end
+
+  # Resolves the app's remote credential — the live app's remote
+  # `host` plus the decrypted secret of its enabled API key (at most
+  # one exists per the enabled uniqueness constraint). Returns
+  # `{:error, :no_enabled_api_key}` when the app has no enabled key or
+  # its stored ciphertext fails to decrypt.
+  defp enabled_api_key_secret(app_id) do
+    credential =
+      Repo.one(
+        from k in StreamServiceAppApiKey,
+          join: a in assoc(k, :stream_service_app),
+          where:
+            k.stream_service_app_id == ^app_id and is_nil(k.deleted_at) and
+              is_nil(a.deleted_at) and k.enabled == true,
+          select: {a.host, k}
+      )
+
+    with {host, %StreamServiceAppApiKey{} = api_key} <- credential,
+         {:ok, secret} <- decrypt_api_key(api_key) do
+      {:ok, host, secret}
+    else
+      _ -> {:error, :no_enabled_api_key}
+    end
+  end
+
   ## Signing keys
 
   @doc """
@@ -271,11 +309,18 @@ defmodule VideoConference.AdminPortal.StreamService do
   it is stored), optional `key_id` and `enabled`, and
   `stream_service_app_id`. A key submitted without `key_id` is created
   disabled.
+
+  When `key_id` is present the remote service is checked first — as in
+  `set_signing_key_id/2`: the remote record's `key`, `enabled` flag, and
+  `algorithm` must match the submitted values; a mismatch or remote
+  failure aborts the insert.
   """
   def create_signing_key(attrs \\ %{}) do
-    %StreamServiceSigningKey{}
-    |> StreamServiceSigningKey.changeset(attrs)
-    |> Repo.insert()
+    changeset = StreamServiceSigningKey.changeset(%StreamServiceSigningKey{}, attrs)
+
+    with :ok <- check_remote_key_id(changeset) do
+      Repo.insert(changeset)
+    end
   end
 
   @doc """
@@ -312,6 +357,9 @@ defmodule VideoConference.AdminPortal.StreamService do
 
         {:error, %Ecto.Changeset{} = changeset} ->
           {:error, Ecto.Changeset.delete_change(changeset, :private_key)}
+
+        error ->
+          error
       end
     else
       {:error, StreamServiceSigningKey.changeset(%StreamServiceSigningKey{}, attrs)}
@@ -335,19 +383,68 @@ defmodule VideoConference.AdminPortal.StreamService do
   Edits a signing key's `key_id` (the JWT `kid`). Clearing it on an
   enabled key disables the key.
 
+  A published key — one with `key_id` already set — cannot be edited
+  and returns `{:error, :already_published}`; use
+  `set_signing_key_id/2` for the remote-checked edit path.
+
   Accepts a key id or a loaded `%StreamServiceSigningKey{}` — see
   `rename_app/2`.
   """
   def edit_signing_key_id(key_or_id, key_id) do
-    key_or_id
-    |> fetch_signing_key()
-    |> StreamServiceSigningKey.key_id_changeset(%{"key_id" => key_id})
-    |> Repo.update(stale_error_field: :lock_version)
+    key = fetch_signing_key(key_or_id)
+
+    if StreamServiceSigningKey.published?(key) do
+      {:error, :already_published}
+    else
+      key
+      |> StreamServiceSigningKey.key_id_changeset(%{"key_id" => key_id})
+      |> Repo.update(stale_error_field: :lock_version)
+    end
+  end
+
+  @doc """
+  Sets a signing key's `key_id` — pointing at a remote id — keeping
+  the remote service in sync.
+
+  Setting `key_id` from blank to a value fetches the new id's
+  remote public key — which also validates the id exists remotely —
+  and requires its public key, `enabled` flag, and `algorithm` to
+  match the local record; a mismatch aborts with `{:error,
+  {:remote_mismatch, field, local, remote}}` so the admin can fix
+  the remote record first.
+
+  A published key — one with `key_id` set — cannot be changed: any
+  different submitted value, repoint or clear, returns `{:error,
+  :already_published}`. Deleting the key unpublishes it — see
+  `delete_signing_key/1`. Submitting the current value returns the
+  key unchanged. A submitted value that is not a UUID returns
+  `{:error, :invalid_key_id}` before any remote call.
+  """
+  def set_signing_key_id(key_or_id, new_key_id) do
+    key = fetch_signing_key(key_or_id)
+    submitted = normalize_submitted_key_id(new_key_id)
+
+    cond do
+      submitted == key.key_id ->
+        {:ok, key}
+
+      StreamServiceSigningKey.published?(key) ->
+        {:error, :already_published}
+
+      not StreamServiceSigningKey.valid_key_id?(submitted) ->
+        {:error, :invalid_key_id}
+
+      true ->
+        with :ok <- check_remote_key(key.stream_service_app_id, key, submitted) do
+          store_key_id(key, submitted)
+        end
+    end
   end
 
   @doc """
   Enables a signing key. Fails on the `key_id` field when the key has no
-  `key_id` set.
+  `key_id` set. For a published key the remote public key is enabled
+  first — the local flag is written only on remote success.
 
   Accepts a key id or a loaded `%StreamServiceSigningKey{}` — see
   `rename_app/2`.
@@ -355,7 +452,9 @@ defmodule VideoConference.AdminPortal.StreamService do
   def enable_signing_key(key_or_id), do: set_signing_key_enabled(key_or_id, true)
 
   @doc """
-  Disables a signing key. Always allowed.
+  Disables a signing key. Always allowed; for a published key the
+  remote public key is disabled first — the local flag is written only
+  on remote success.
 
   Accepts a key id or a loaded `%StreamServiceSigningKey{}` — see
   `rename_app/2`.
@@ -363,10 +462,160 @@ defmodule VideoConference.AdminPortal.StreamService do
   def disable_signing_key(key_or_id), do: set_signing_key_enabled(key_or_id, false)
 
   defp set_signing_key_enabled(key_or_id, enabled) do
-    key_or_id
-    |> fetch_signing_key()
-    |> StreamServiceSigningKey.enabled_changeset(%{"enabled" => enabled})
+    key = fetch_signing_key(key_or_id)
+
+    with :ok <- sync_remote_enabled(key, enabled) do
+      key
+      |> StreamServiceSigningKey.enabled_changeset(%{"enabled" => enabled})
+      |> Repo.update(stale_error_field: :lock_version)
+    end
+  end
+
+  @doc """
+  Publishes an unpublished signing key's public half to the app's
+  remote stream service and stores the returned `key_id` on the key.
+
+  Sends the key's `public_key`, `algorithm`, `enabled` (false —
+  unpublished keys are always disabled), `name`, and `external_id`
+  (the signing key's own id, so a retried call returns the same remote
+  record instead of creating a duplicate). The remote add runs before
+  the local `key_id` write; a remote failure or a missing enabled API
+  key returns an error and leaves the key untouched. The private key
+  is never decrypted for or included in the request.
+  """
+  def publish_signing_key(%StreamServiceApp{} = app, key_or_id) do
+    key = fetch_signing_key(key_or_id)
+
+    if StreamServiceSigningKey.published?(key) do
+      {:error, :already_published}
+    else
+      with {:ok, host, secret} <- enabled_api_key_secret(app.id),
+           {:ok, body} <-
+             RestAPI.add_public_key(host, secret, %{
+               public_key: key.public_key,
+               algorithm: key.algorithm,
+               enabled: key.enabled,
+               name: key.name,
+               external_id: key.id
+             }),
+           {:ok, key_id} <- remote_key_id(body) do
+        edit_signing_key_id(key, key_id)
+      end
+    end
+  end
+
+  defp remote_key_id(%{"key_id" => key_id}) when is_binary(key_id), do: {:ok, key_id}
+  defp remote_key_id(_body), do: {:error, :unexpected_response}
+
+  defp normalize_submitted_key_id(key_id) when is_binary(key_id) do
+    case String.trim(key_id) do
+      "" -> nil
+      trimmed -> trimmed
+    end
+  end
+
+  defp normalize_submitted_key_id(_key_id), do: nil
+
+  # Unpublished keys have no remote record; the mutation stays local.
+  defp sync_remote_enabled(%StreamServiceSigningKey{key_id: nil}, _enabled), do: :ok
+
+  defp sync_remote_enabled(%StreamServiceSigningKey{} = key, enabled) do
+    remote_set_enabled(key.stream_service_app_id, key.key_id, enabled)
+  end
+
+  # A `key_id` on a new key binds it to an existing remote record — the
+  # same check `set_signing_key_id/2` runs for persisted keys: fetch the
+  # remote record and require its `key`, `enabled` flag, and `algorithm`
+  # to match the submitted values. Invalid changesets skip the remote
+  # round-trip — validation errors take precedence.
+  defp check_remote_key_id(%Ecto.Changeset{valid?: true} = changeset) do
+    case Ecto.Changeset.get_field(changeset, :key_id) do
+      key_id when is_binary(key_id) ->
+        check_remote_key(
+          Ecto.Changeset.get_field(changeset, :stream_service_app_id),
+          Ecto.Changeset.apply_changes(changeset),
+          key_id
+        )
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp check_remote_key_id(%Ecto.Changeset{}), do: :ok
+
+  # Setting a `key_id` fetches the new remote record — which also
+  # validates the id exists remotely — and requires its public key,
+  # `enabled` flag, and `algorithm` to match the local record. A
+  # failure leaves the key untouched.
+  defp check_remote_key(app_id, key, key_id) do
+    with {:ok, host, secret} <- enabled_api_key_secret(app_id) do
+      remote_key_matches?(host, secret, key, key_id)
+    end
+  end
+
+  defp remote_key_matches?(host, secret, key, key_id) do
+    case RestAPI.get_public_key(host, secret, key_id) do
+      {:ok, %{"key" => public_key, "enabled" => enabled, "algorithm" => algorithm}}
+      when is_binary(public_key) and is_boolean(enabled) and is_binary(algorithm) ->
+        cond do
+          String.replace(public_key, "\n", "") != String.replace(key.public_key, "\n", "") ->
+            {:error, {:remote_mismatch, :public_key}}
+
+          algorithm != key.algorithm ->
+            {:error, {:remote_mismatch, :algorithm, key.algorithm, algorithm}}
+
+          enabled != key.enabled ->
+            {:error, {:remote_mismatch, :enabled, key.enabled, enabled}}
+
+          true ->
+            :ok
+        end
+
+      {:ok, _body} ->
+        {:error, :unexpected_response}
+
+      error ->
+        error
+    end
+  end
+
+  defp store_key_id(key, submitted) do
+    key
+    |> StreamServiceSigningKey.key_id_changeset(%{"key_id" => submitted})
     |> Repo.update(stale_error_field: :lock_version)
+  end
+
+  defp remote_set_enabled(app_id, key_id, enabled) do
+    with {:ok, host, secret} <- enabled_api_key_secret(app_id) do
+      set_remote_enabled(host, secret, key_id, enabled)
+    end
+  end
+
+  defp set_remote_enabled(host, secret, key_id, enabled) do
+    if enabled do
+      RestAPI.enable_public_key(host, secret, key_id)
+    else
+      RestAPI.disable_public_key(host, secret, key_id)
+    end
+    |> case do
+      {:ok, _body} -> :ok
+      error -> error
+    end
+  end
+
+  defp remote_remove_key_id(_app_id, nil), do: :ok
+
+  defp remote_remove_key_id(app_id, key_id) do
+    with {:ok, host, secret} <- enabled_api_key_secret(app_id) do
+      # A remote 404 means the record is already gone — the desired end
+      # state, so the local mutation proceeds.
+      case RestAPI.remove_public_key(host, secret, key_id) do
+        {:ok, _body} -> :ok
+        {:error, 404, _body} -> :ok
+        error -> error
+      end
+    end
   end
 
   @doc """
@@ -378,12 +627,23 @@ defmodule VideoConference.AdminPortal.StreamService do
 
   @doc """
   Soft-deletes a signing key: sets `deleted_at` and nulls `private_key`
-  in the same write, so the deleted row carries no usable secret.
+  in the same write, so the deleted row carries no usable secret. For a
+  published key the remote public key is removed first — a remote 404
+  counts as already removed, any other remote failure aborts the
+  delete and keeps the record.
   """
   def delete_signing_key(%StreamServiceSigningKey{} = key) do
-    key
-    |> StreamServiceSigningKey.delete_changeset(DateTime.utc_now())
-    |> Repo.update(stale_error_field: :lock_version)
+    with :ok <- remote_remove_key(key) do
+      key
+      |> StreamServiceSigningKey.delete_changeset(DateTime.utc_now())
+      |> Repo.update(stale_error_field: :lock_version)
+    end
+  end
+
+  defp remote_remove_key(%StreamServiceSigningKey{key_id: nil}), do: :ok
+
+  defp remote_remove_key(%StreamServiceSigningKey{} = key) do
+    remote_remove_key_id(key.stream_service_app_id, key.key_id)
   end
 
   defp fetch_signing_key(%StreamServiceSigningKey{} = key), do: key

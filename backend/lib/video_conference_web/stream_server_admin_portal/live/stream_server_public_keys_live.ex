@@ -499,7 +499,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServerPublicKeysLive 
               field={@modal_form[:algorithm]}
               options={algorithm_options()}
               placeholder="Choose an algorithm"
-              value_key="value"
+              value_key="id"
               on_change={fn v -> send(self(), {:algorithm_picked, v}) end}
             />
             <.input

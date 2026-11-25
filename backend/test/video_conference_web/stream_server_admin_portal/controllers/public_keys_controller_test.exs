@@ -58,6 +58,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.PublicKeysCont
       assert json_response(conn, 200) == [
                %{
                  "key_id" => key.id,
+                 "key" => key.key,
                  "name" => "a-key",
                  "description" => key.description,
                  "algorithm" => "RS256",
@@ -291,6 +292,84 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.PublicKeysCont
       conn = request(conn, secret, "remove", %{"key_id" => key.id})
 
       assert json_response(conn, 404) == %{"errors" => %{"detail" => "Not Found"}}
+    end
+  end
+
+  describe "GET /stream-server-admin/api/application/public-keys/get" do
+    test "returns the public key record", %{conn: conn} do
+      {application, secret} = application_with_secret()
+      key = stream_server_public_key_fixture(application)
+
+      conn =
+        conn
+        |> put_req_header("x-api-key", secret)
+        |> get(@path <> "/get", %{"key_id" => key.id})
+
+      assert json_response(conn, 200) == %{
+               "key_id" => key.id,
+               "key" => key.key,
+               "name" => key.name,
+               "description" => key.description,
+               "algorithm" => key.algorithm,
+               "external_id" => key.external_id,
+               "enabled" => key.enabled
+             }
+    end
+
+    test "returns enabled false for a disabled key", %{conn: conn} do
+      {application, secret} = application_with_secret()
+      key = stream_server_public_key_fixture(application)
+      {:ok, _} = Applications.disable_stream_server_public_key(key.id)
+
+      conn =
+        conn
+        |> put_req_header("x-api-key", secret)
+        |> get(@path <> "/get", %{"key_id" => key.id})
+
+      assert json_response(conn, 200)["enabled"] == false
+    end
+
+    test "returns 404 for an unknown, removed, or foreign key_id", %{conn: _conn} do
+      {application, secret} = application_with_secret()
+      foreign = stream_server_public_key_fixture(application_fixture())
+
+      removed = stream_server_public_key_fixture(application)
+      {:ok, _} = Applications.remove_stream_server_public_key(removed)
+
+      for key_id <- [Ecto.UUID.generate(), removed.id, foreign.id] do
+        conn =
+          Phoenix.ConnTest.build_conn()
+          |> put_req_header("x-api-key", secret)
+          |> get(@path <> "/get", %{"key_id" => key_id})
+
+        assert json_response(conn, 404) == %{"errors" => %{"detail" => "Not Found"}},
+               "expected 404 for #{key_id}"
+      end
+    end
+
+    test "returns 400 for a missing or malformed key_id", %{conn: _conn} do
+      {_application, secret} = application_with_secret()
+
+      for params <- [%{}, %{"key_id" => "not-a-uuid"}] do
+        conn =
+          Phoenix.ConnTest.build_conn()
+          |> put_req_header("x-api-key", secret)
+          |> get(@path <> "/get", params)
+
+        assert json_response(conn, 400) == %{"errors" => %{"detail" => "Bad Request"}}
+      end
+    end
+
+    test "rejects a valid stream server (ssak_) credential", %{conn: conn} do
+      {_key, ssak_secret} = stream_server_api_key_with_secret_fixture(stream_server_fixture())
+      key = stream_server_public_key_fixture(application_fixture())
+
+      conn =
+        conn
+        |> put_req_header("x-api-key", ssak_secret)
+        |> get(@path <> "/get", %{"key_id" => key.id})
+
+      assert json_response(conn, 401) == %{"errors" => %{"detail" => "Unauthorized"}}
     end
   end
 

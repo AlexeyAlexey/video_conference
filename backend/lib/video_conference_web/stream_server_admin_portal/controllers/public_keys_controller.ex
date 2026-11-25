@@ -18,8 +18,8 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.PublicKeysCont
 
   @doc """
   Lists the authenticated application's live stream server public
-  keys as a JSON array of `%{key_id, name, description, algorithm,
-  external_id, enabled}` entries.
+  keys as a JSON array of `%{key_id, key, name, description,
+  algorithm, external_id, enabled}` entries.
   """
   def index(conn, _params) do
     case Applications.authenticated_application(conn.assigns[:api_credential]) do
@@ -51,6 +51,22 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.PublicKeysCont
       {:error, result} -> error(conn, result)
     end
   end
+
+  @doc """
+  Returns the application's key `key_id` as `%{key_id, key, name,
+  description, algorithm, external_id, enabled}`.
+  """
+  def get(conn, %{"key_id" => key_id}) do
+    with {:ok, application} <-
+           Applications.authenticated_application(conn.assigns[:api_credential]),
+         {:ok, key} <- Applications.get_stream_server_public_key(application.id, key_id) do
+      render(conn, :get, key: key)
+    else
+      {:error, result} -> error(conn, result)
+    end
+  end
+
+  def get(conn, _params), do: missing_params(conn)
 
   @doc "Enables the application's key `key_id` (idempotent)."
   def enable(conn, %{"key_id" => key_id}) do
