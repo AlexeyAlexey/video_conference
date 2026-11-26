@@ -1,0 +1,143 @@
+# Spec Delta
+
+## Purpose
+
+Issues shared-link conference credentials that route each stream type to a
+stream server resolved through the stream server admin portal — pinned per
+`(link, type)` so all participants of a type land on the same server —
+while keeping the existing public response contract.
+
+## ADDED Requirements
+
+### Requirement: Shared link and password checks before resolution
+
+The conference credentials endpoint SHALL look up the shared link by
+`link_id` and enforce its password rule before resolving a stream server.
+An unknown `link_id` SHALL be rejected with 404. A link whose
+`password_required` is true SHALL reject a request with no `password` or a
+wrong `password`; a link without a password requirement SHALL accept the
+request regardless of `password`.
+
+#### Scenario: Unknown link
+
+- **WHEN** a request asks for credentials of a `link_id` that does not exist
+- **THEN** the response is 404
+
+#### Scenario: Password required but missing
+
+- **WHEN** the shared link requires a password and the request carries none
+- **THEN** the request is rejected and no stream server is resolved
+
+#### Scenario: Wrong password
+
+- **WHEN** the shared link requires a password and the request's `password`
+  does not match
+- **THEN** the request is rejected and no stream server is resolved
+
+#### Scenario: Valid password resolves
+
+- **WHEN** the shared link requires a password and the request carries the
+  correct one
+- **THEN** credentials are issued for that link
+
+### Requirement: Country resolved from the shared link
+
+The system SHALL resolve the country used for connection info from the
+shared link's own settings. A shared link with no configured country
+setting SHALL resolve `"us"`. The request carries no country parameter;
+the link's settings are the single source of the resolution country.
+
+#### Scenario: Link without a country setting
+
+- **WHEN** a participant requests credentials for a shared link that has
+  no country configured in its settings
+- **THEN** connection info is resolved for the `"us"` country
+
+#### Scenario: Link with a country setting
+
+- **WHEN** a shared link's settings configure a country such as `"gb"`
+- **THEN** connection info is resolved for that country
+
+### Requirement: Stream servers resolved through the self stream service app
+
+For each valid request the system SHALL resolve connection info by calling
+the remote `connection-info` endpoint on the `host` of the stream service
+app marked `self`, authenticating with that app's enabled API key secret.
+The request SHALL carry one `keys` entry per requested stream type — the
+`key` combining the `link_id` and the stream type, the `country_code` set
+to the resolved `country` — so all participants sharing a `key` and
+country are pinned to the same server.
+
+#### Scenario: Resolution uses the self app's credential
+
+- **WHEN** a participant requests credentials and a stream service app is
+  marked `self` with an enabled API key
+- **THEN** the remote `connection-info` call is made to the self app's
+  `host` with its decrypted secret and a `keys` list holding one entry
+  per stream type, each combining the `link_id` and the type with the
+  resolved country
+
+#### Scenario: Same link resolves to the same servers
+
+- **WHEN** two participants request credentials for the same shared link
+  at different times and the assigned server pool is unchanged
+- **THEN** each stream type's URI in both responses points at the same
+  stream server for that type
+
+### Requirement: Credentials built from resolved connection info
+
+The system SHALL build each `stream_server_{type}_uri`
+(`video`, `audio`, `event`) from the `url` of the entry resolved for
+that type's `key`, joined with `/{type}?auth_token={token}`, and each
+`stream_server_{type}_server_cert_hash` from its `cert_hash` (`null`
+when absent). Token claims keep the existing format — the room claim is
+`"conference/#{type}/#{link_id}"` — and existing response keys and
+`participant_id` are unchanged.
+
+#### Scenario: URIs point at each type's resolved server
+
+- **WHEN** connection info resolves the video entry's `url` to
+  `https://s1.example.com:4433` and the audio entry's to
+  `https://s2.example.com:4433`
+- **THEN** the video URI starts with `https://s1.example.com:4433/` and
+  the audio URI with `https://s2.example.com:4433/`, each carrying an
+  `auth_token` query param
+
+#### Scenario: Server without a certificate hash
+
+- **WHEN** an entry carries no `cert_hash`
+- **THEN** that type's `stream_server_{type}_server_cert_hash` is `null`
+
+#### Scenario: Token room claims keep the existing format
+
+- **WHEN** credentials are issued for a shared link
+- **THEN** each type's token carries the room claim
+  `"conference/#{type}/#{link_id}"`, pairwise distinct across the three
+  stream types
+
+### Requirement: Resolution failures surface an error
+
+When the remote resolution cannot produce connection info, the request
+SHALL fail instead of returning credentials for a fallback server. A
+remote response reporting no available server for the resolved country
+SHALL be surfaced as 422; missing `self` configuration, credential, or
+remote authentication, and transport or other remote failures, SHALL be
+surfaced as 503.
+
+#### Scenario: Country with no server
+
+- **WHEN** the remote `connection-info` call answers 422 for the resolved
+  country
+- **THEN** the conference credentials request is rejected with 422
+
+#### Scenario: Self app not configured
+
+- **WHEN** no stream service app is marked `self`, or the self app has no
+  enabled API key
+- **THEN** the conference credentials request is rejected with 503
+
+#### Scenario: Remote unreachable
+
+- **WHEN** the remote `connection-info` call fails at transport level or
+  answers with another error status
+- **THEN** the conference credentials request is rejected with 503
