@@ -4,6 +4,9 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
   import VideoConference.AccountsFixtures
   import VideoConference.CustomCase
   import VideoConference.TelephoneSwitchboard.SharedLinksFixtures
+  import VideoConference.StreamServiceFixtures
+
+  alias VideoConference.AdminPortal.StreamService
   alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
 
   setup %{conn: conn} do
@@ -15,6 +18,63 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
       |> put_req_header("accept", "application/json")
 
     {:ok, conn: conn, phone: phone}
+  end
+
+  defp stub_remote(plug) do
+    Application.put_env(:video_conference, :stream_service_rest_api, plug: plug)
+
+    on_exit(fn ->
+      Application.delete_env(:video_conference, :stream_service_rest_api)
+    end)
+  end
+
+  # Registers a self stream service app with an enabled API key — the
+  # credential conference credential resolution calls the remote with.
+  defp self_app_fixture do
+    app = app_fixture(%{"host" => "https://self.example.com"})
+    api_key_fixture(app, %{"api_key" => "aak_self_secret"})
+    {:ok, _} = StreamService.mark_app_self(app)
+    app
+  end
+
+  # Stubs the remote connection-info endpoint. `responder` receives the
+  # request's "keys" list and returns `{status, body}`.
+  defp stub_connection_info(responder) do
+    stub_remote(fn conn ->
+      {:ok, raw_body, conn} = read_body(conn)
+      keys = Jason.decode!(raw_body)["keys"]
+
+      send(
+        self(),
+        {:remote_request,
+         %{
+           method: conn.method,
+           request_path: conn.request_path,
+           x_api_key: get_req_header(conn, "x-api-key"),
+           body_keys: keys
+         }}
+      )
+
+      {status, body} = responder.(keys)
+
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(status, body)
+    end)
+  end
+
+  defp connection_info_response(keys) do
+    {200,
+     Jason.encode!(
+       for key <- keys do
+         %{
+           "key" => key["key"],
+           "country_code" => key["country_code"],
+           "url" => "https://#{key["key"]}.stream.example.com",
+           "cert_hash" => "server-hash"
+         }
+       end
+     )}
   end
 
   describe "GET /conference/public/shared_link/info/:link_id" do
@@ -83,6 +143,9 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
           password: "secret123"
         })
 
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
       conn =
         post(
           conn,
@@ -117,6 +180,9 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
           password_required: false
         })
 
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
       conn =
         post(
           conn,
@@ -137,6 +203,167 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
       assert response["participant_id"]
     end
 
+    test "resolves connection info for the default us country per stream type", %{
+      conn: conn,
+      phone: phone
+    } do
+      shared_link =
+        create_shared_link(%{
+          phone_id: phone.id,
+          name: "Test Link",
+          link_id: generate_shared_link_link_id(),
+          password_required: false
+        })
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      conn =
+        post(
+          conn,
+          ~p"/conference/public/shared_link/conference_credentials/#{shared_link.link_id}",
+          %{}
+        )
+
+      assert json_response(conn, 200)
+
+      assert_received {:remote_request, request}
+      assert request.method == "POST"
+      assert request.request_path =~ "/stream-server-admin/api/application/connection-info"
+      assert request.x_api_key == ["aak_self_secret"]
+
+      assert request.body_keys == [
+               %{"key" => "#{shared_link.link_id}/audio", "country_code" => "us"},
+               %{"key" => "#{shared_link.link_id}/video", "country_code" => "us"},
+               %{"key" => "#{shared_link.link_id}/event", "country_code" => "us"}
+             ]
+    end
+
+    test "builds each stream type's uri and cert_hash from its resolved entry", %{
+      conn: conn,
+      phone: phone
+    } do
+      shared_link =
+        create_shared_link(%{
+          phone_id: phone.id,
+          name: "Test Link",
+          link_id: generate_shared_link_link_id(),
+          password_required: false
+        })
+
+      _self_app = self_app_fixture()
+
+      stub_connection_info(fn keys ->
+        {200,
+         Jason.encode!(
+           for key <- keys do
+             entry = %{
+               "key" => key["key"],
+               "country_code" => key["country_code"],
+               "url" => "https://#{key["key"]}.stream.example.com"
+             }
+
+             if key["key"] == "#{shared_link.link_id}/audio" do
+               Map.put(entry, "cert_hash", "audio-hash")
+             else
+               entry
+             end
+           end
+         )}
+      end)
+
+      conn =
+        post(
+          conn,
+          ~p"/conference/public/shared_link/conference_credentials/#{shared_link.link_id}",
+          %{}
+        )
+
+      response = json_response(conn, 200)
+
+      assert response["stream_server_audio_uri"] =~
+               "https://#{shared_link.link_id}/audio.stream.example.com/audio"
+
+      assert response["stream_server_audio_server_cert_hash"] == "audio-hash"
+      assert response["stream_server_video_server_cert_hash"] == nil
+      assert response["stream_server_event_server_cert_hash"] == nil
+    end
+
+    test "maps a remote 422 to 422", %{conn: conn, phone: phone} do
+      shared_link =
+        create_shared_link(%{
+          phone_id: phone.id,
+          name: "Test Link",
+          link_id: generate_shared_link_link_id(),
+          password_required: false
+        })
+
+      _self_app = self_app_fixture()
+
+      stub_connection_info(fn _keys ->
+        {422, ~s|{"errors":{"detail":"No stream server available","country_codes":["us"]}}|}
+      end)
+
+      conn =
+        post(
+          conn,
+          ~p"/conference/public/shared_link/conference_credentials/#{shared_link.link_id}",
+          %{}
+        )
+
+      assert json_response(conn, 422) == %{
+               "errors" => %{"detail" => "No stream server available"}
+             }
+    end
+
+    test "maps a missing self app to 503", %{conn: conn, phone: phone} do
+      shared_link =
+        create_shared_link(%{
+          phone_id: phone.id,
+          name: "Test Link",
+          link_id: generate_shared_link_link_id(),
+          password_required: false
+        })
+
+      conn =
+        post(
+          conn,
+          ~p"/conference/public/shared_link/conference_credentials/#{shared_link.link_id}",
+          %{}
+        )
+
+      assert json_response(conn, 503) == %{
+               "errors" => %{"detail" => "Service Unavailable"}
+             }
+    end
+
+    test "maps remote errors to 503", %{conn: conn, phone: phone} do
+      shared_link =
+        create_shared_link(%{
+          phone_id: phone.id,
+          name: "Test Link",
+          link_id: generate_shared_link_link_id(),
+          password_required: false
+        })
+
+      _self_app = self_app_fixture()
+
+      stub_connection_info(fn _keys ->
+        {500, ~s|{"errors":{"detail":"Internal Server Error"}}|}
+      end)
+
+      conn =
+        post(
+          conn,
+          ~p"/conference/public/shared_link/conference_credentials/#{shared_link.link_id}",
+          %{}
+        )
+
+      assert json_response(conn, 503) == %{
+               "errors" => %{"detail" => "Service Unavailable"}
+             }
+    end
+
     test "stream_server_video_uri and stream_server_audio_uri auth tokens params", %{
       conn: conn,
       phone: phone
@@ -150,6 +377,9 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
           link_id: link_id,
           password_required: false
         })
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
 
       conn =
         post(
@@ -174,7 +404,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
                  response["stream_server_video_uri"]
                )
 
-      assert video_room_id
+      assert video_room_id == "conference/video/#{link_id}"
       assert participant_id
 
       assert {:ok,
@@ -191,7 +421,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
                  response["stream_server_audio_uri"]
                )
 
-      assert audio_room_id
+      assert audio_room_id == "conference/audio/#{link_id}"
     end
 
     test "returns error when password is required but not provided", %{conn: conn, phone: phone} do

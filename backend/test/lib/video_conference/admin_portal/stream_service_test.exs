@@ -43,8 +43,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     test "returns all non-deleted apps ordered by name" do
       app_fixture(%{"name" => "zzz"})
       app_fixture(%{"name" => "aaa"})
-      deleted = app_fixture(%{"name" => "deleted"})
-      {:ok, _} = StreamService.delete_app(deleted)
+      app_fixture(%{"name" => "deleted"}) |> soft_delete_app()
 
       apps = StreamService.list_apps()
 
@@ -73,8 +72,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "raises for a deleted app" do
-      app = app_fixture()
-      {:ok, _} = StreamService.delete_app(app)
+      app = app_fixture() |> soft_delete_app()
 
       assert_raise Ecto.NoResultsError, fn -> StreamService.get_app!(app.id) end
     end
@@ -150,9 +148,21 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert %{name: ["has already been taken"]} = errors_on(changeset)
     end
 
+    test "rejects a duplicate id" do
+      app = app_fixture()
+
+      assert {:error, changeset} =
+               StreamService.create_app(%{
+                 "id" => app.id,
+                 "name" => unique_app_name(),
+                 "host" => "https://other.example.com"
+               })
+
+      assert %{id: ["has already been taken"]} = errors_on(changeset)
+    end
+
     test "reuses a deleted app's name" do
-      app = app_fixture(%{"name" => "recycled"})
-      {:ok, _} = StreamService.delete_app(app)
+      app_fixture(%{"name" => "recycled"}) |> soft_delete_app()
 
       assert {:ok, %StreamServiceApp{name: "recycled"}} =
                StreamService.create_app(%{
@@ -224,30 +234,34 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
   end
 
-  describe "delete_app/1" do
-    test "soft-deletes the app" do
+  describe "app enabled flag" do
+    test "apps are created disabled" do
       app = app_fixture()
 
-      assert {:ok, %StreamServiceApp{} = deleted} = StreamService.delete_app(app)
-
-      assert deleted.deleted_at != nil
-
-      row = Repo.get(StreamServiceApp, app.id)
-      assert row.deleted_at != nil
+      assert app.enabled == false
     end
 
-    test "cascades: soft-deletes keys and wipes their secrets" do
+    test "enable_app/1 enables the app" do
       app = app_fixture()
-      key1 = api_key_fixture(app)
-      key2 = api_key_fixture(app, %{"enabled" => false})
 
-      assert {:ok, _app} = StreamService.delete_app(app)
+      assert {:ok, %StreamServiceApp{enabled: true}} = StreamService.enable_app(app)
+      assert Repo.get(StreamServiceApp, app.id).enabled == true
+    end
 
-      for key <- [key1, key2] do
-        row = Repo.get(StreamServiceAppApiKey, key.id)
-        assert row.deleted_at != nil
-        assert row.api_key == nil
-      end
+    test "disable_app/1 disables the app" do
+      app = app_fixture()
+      assert {:ok, app} = StreamService.enable_app(app)
+
+      assert {:ok, %StreamServiceApp{enabled: false}} = StreamService.disable_app(app)
+      assert Repo.get(StreamServiceApp, app.id).enabled == false
+    end
+
+    test "enable_app/1 fails with a lock_version error on a stale copy" do
+      app = app_fixture()
+      assert {:ok, _} = StreamService.rename_app(app.id, "first write")
+
+      assert {:error, changeset} = StreamService.enable_app(app)
+      assert %{lock_version: [_ | _]} = errors_on(changeset)
     end
   end
 
@@ -893,18 +907,15 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert %{algorithm: [_ | _]} = errors_on(changeset)
     end
 
-    test "delete_app/1 cascades to signing keys and wipes private_key" do
+    test "signing keys are not touched when an app is disabled" do
       app = app_fixture()
       key = signing_key_fixture(app)
-      disabled = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
 
-      assert {:ok, _app} = StreamService.delete_app(app)
+      assert {:ok, _app} = StreamService.disable_app(app)
 
-      for k <- [key, disabled] do
-        row = Repo.get(StreamServiceSigningKey, k.id)
-        assert row.deleted_at != nil
-        assert row.private_key == nil
-      end
+      row = Repo.get(StreamServiceSigningKey, key.id)
+      assert row.deleted_at == nil
+      assert row.private_key == key.private_key
     end
   end
 
@@ -1371,6 +1382,108 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
                StreamService.set_signing_key_id(key, Ecto.UUID.generate())
 
       assert StreamService.get_signing_key!(key.id).key_id == nil
+    end
+  end
+
+  describe "self flag" do
+    test "create_app/1 creates the app with self false" do
+      app = app_fixture()
+
+      assert app.self == false
+    end
+
+    test "mark_app_self/1 marks the app and increments lock_version" do
+      app = app_fixture()
+
+      assert {:ok, %StreamServiceApp{} = marked} = StreamService.mark_app_self(app.id)
+
+      assert marked.self == true
+      assert marked.lock_version == app.lock_version + 1
+    end
+
+    test "mark_app_self/1 is idempotent on the self app" do
+      app = app_fixture()
+      assert {:ok, marked} = StreamService.mark_app_self(app)
+
+      assert {:ok, %StreamServiceApp{self: true}} = StreamService.mark_app_self(marked)
+    end
+
+    test "mark_app_self/1 fails when another app is already self" do
+      app = app_fixture()
+      other = app_fixture()
+      assert {:ok, _} = StreamService.mark_app_self(app)
+
+      assert {:error, changeset} = StreamService.mark_app_self(other)
+
+      assert %{self: ["only one app can be marked as self"]} = errors_on(changeset)
+      assert StreamService.get_app!(other.id).self == false
+    end
+
+    test "unmark_app_self/1 frees the flag for another app" do
+      app = app_fixture()
+      other = app_fixture()
+
+      assert {:ok, marked} = StreamService.mark_app_self(app)
+      assert {:ok, %StreamServiceApp{self: false}} = StreamService.unmark_app_self(marked)
+
+      assert {:ok, %StreamServiceApp{self: true}} = StreamService.mark_app_self(other)
+    end
+
+    test "a soft-deleted self app frees the flag" do
+      app = app_fixture()
+      other = app_fixture()
+
+      assert {:ok, marked} = StreamService.mark_app_self(app)
+
+      assert %StreamServiceApp{self: true, deleted_at: deleted_at} =
+               soft_delete_app(marked)
+
+      assert deleted_at != nil
+
+      assert {:ok, %StreamServiceApp{self: true}} = StreamService.mark_app_self(other)
+    end
+
+    test "mark_app_self/1 fails with a lock_version error on a stale copy" do
+      app = app_fixture()
+      assert {:ok, _} = StreamService.rename_app(app.id, "first write")
+
+      assert {:error, changeset} = StreamService.mark_app_self(app)
+      assert %{lock_version: [_ | _]} = errors_on(changeset)
+    end
+  end
+
+  describe "self_credential/0" do
+    test "returns the self app's host and decrypted enabled key secret" do
+      app = app_fixture(%{"host" => "https://self.example.com"})
+      _key = api_key_fixture(app, %{"api_key" => "aak_self_secret"})
+      assert {:ok, _} = StreamService.mark_app_self(app)
+
+      assert {:ok, "https://self.example.com", "aak_self_secret"} =
+               StreamService.self_credential()
+    end
+
+    test "returns {:error, :no_self_app} when no app is marked self" do
+      app = app_fixture()
+      api_key_fixture(app)
+
+      assert {:error, :no_self_app} = StreamService.self_credential()
+    end
+
+    test "returns {:error, :no_self_app} when only a deleted app is self" do
+      app = app_fixture()
+      api_key_fixture(app)
+      assert {:ok, marked} = StreamService.mark_app_self(app)
+      soft_delete_app(marked)
+
+      assert {:error, :no_self_app} = StreamService.self_credential()
+    end
+
+    test "returns {:error, :no_enabled_api_key} when the self app has no enabled key" do
+      app = app_fixture()
+      _disabled = api_key_fixture(app, %{"enabled" => false})
+      assert {:ok, _} = StreamService.mark_app_self(app)
+
+      assert {:error, :no_enabled_api_key} = StreamService.self_credential()
     end
   end
 end

@@ -29,6 +29,17 @@ defmodule VideoConference.StreamServiceFixtures do
     app
   end
 
+  @doc """
+  Marks an app soft-deleted by writing `deleted_at` directly — apps
+  cannot be deleted through the context, but `deleted_at` rows can
+  still exist from before removal was dropped.
+  """
+  def soft_delete_app(%StreamServiceApp{} = app) do
+    app
+    |> Ecto.Changeset.change(deleted_at: DateTime.utc_now())
+    |> Repo.update!()
+  end
+
   def unique_api_key_name, do: "key#{System.unique_integer([:positive])}"
 
   def valid_api_key_attributes(app, attrs \\ %{}) do

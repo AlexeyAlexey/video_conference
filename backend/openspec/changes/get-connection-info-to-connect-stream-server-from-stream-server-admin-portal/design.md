@@ -51,8 +51,8 @@ cleanly, and the caller needs both pins and countries per item, so the
 endpoint moves from GET to POST. The `aak_` credential, 401/422 error
 contract, and `available-countries` GET are unchanged.
 
-Validation: `keys` is required, 1–16 entries; each `key` a non-empty
-string unique within the request; each `country_code` an alpha-2 code
+Validation: `keys` is required, 1–4 entries; each `key` a non-empty
+string; each `country_code` an alpha-2 code
 normalized to lowercase. Violations → 400. Any unsatisfiable
 `country_code` fails the whole request with 422 naming the codes — no
 partial results.

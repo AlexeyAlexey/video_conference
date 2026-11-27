@@ -100,29 +100,53 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceAppsLive do
     end
   end
 
-  def handle_event("delete-app", %{"id" => id}, socket) do
-    {:noreply,
-     assign(socket,
-       modal: :delete,
-       modal_app: StreamService.get_app!(id),
-       modal_form: nil
-     )}
-  end
-
-  def handle_event("confirm-delete", _params, socket) do
-    case StreamService.delete_app(socket.assigns.modal_app) do
+  def handle_event("mark-self", %{"id" => id}, socket) do
+    case StreamService.mark_app_self(StreamService.get_app!(id)) do
       {:ok, _app} ->
         {:noreply,
          socket
-         |> put_flash(:info, "App removed")
-         |> close_modal()
+         |> put_flash(:info, "App marked as self")
+         |> assign_apps()}
+
+      {:error, %Ecto.Changeset{} = changeset} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, self_error(changeset))
+         |> assign_apps()}
+    end
+  end
+
+  def handle_event("unmark-self", %{"id" => id}, socket) do
+    case StreamService.unmark_app_self(StreamService.get_app!(id)) do
+      {:ok, _app} ->
+        {:noreply,
+         socket
+         |> put_flash(:info, "App unmarked as self")
          |> assign_apps()}
 
       {:error, _changeset} ->
         {:noreply,
          socket
-         |> put_flash(:error, "The app cannot be removed")
-         |> close_modal()}
+         |> put_flash(:error, "The app could not be unmarked as self")
+         |> assign_apps()}
+    end
+  end
+
+  def handle_event("toggle-enabled", %{"id" => id, "enabled" => enabled}, socket) do
+    result =
+      if enabled == "true",
+        do: StreamService.disable_app(id),
+        else: StreamService.enable_app(id)
+
+    case result do
+      {:ok, _app} ->
+        {:noreply, assign_apps(socket)}
+
+      {:error, _changeset} ->
+        {:noreply,
+         socket
+         |> put_flash(:error, "The app could not be updated")
+         |> assign_apps()}
     end
   end
 
@@ -140,6 +164,13 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceAppsLive do
 
   defp lock_version_error(form) do
     for {:lock_version, {msg, _opts}} <- form.errors, do: msg
+  end
+
+  defp self_error(changeset) do
+    case Ecto.Changeset.traverse_errors(changeset, fn {msg, _opts} -> msg end) do
+      %{self: [msg | _]} -> msg
+      _ -> "The app could not be marked as self"
+    end
   end
 
   attr :id, :string, required: true
@@ -198,7 +229,8 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceAppsLive do
                 <th>App ID</th>
                 <th>Name</th>
                 <th>Host</th>
-                <th></th>
+                <th>Enabled</th>
+                <th>Self</th>
               </tr>
             </thead>
             <tbody>
@@ -244,15 +276,46 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceAppsLive do
                     <.icon name="hero-pencil" class="size-3.5" />
                   </button>
                 </td>
-                <td class="text-right whitespace-nowrap">
-                  <button
-                    id={"delete-app-#{app.id}"}
-                    type="button"
-                    phx-click="delete-app"
+                <td id={"enabled-cell-#{app.id}"}>
+                  <input
+                    type="checkbox"
+                    id={"enabled-app-#{app.id}"}
+                    phx-click="toggle-enabled"
                     phx-value-id={app.id}
-                    class="btn btn-ghost btn-xs text-error"
+                    phx-value-enabled={to_string(app.enabled)}
+                    checked={app.enabled}
+                    class="checkbox checkbox-sm"
+                    title="Toggle enabled"
+                  />
+                </td>
+                <td id={"self-cell-#{app.id}"} class="whitespace-nowrap">
+                  <span
+                    :if={app.self}
+                    id={"self-marker-#{app.id}"}
+                    class="badge badge-primary badge-sm"
                   >
-                    Remove
+                    self
+                  </span>
+                  <button
+                    :if={app.self}
+                    id={"unmark-self-#{app.id}"}
+                    type="button"
+                    phx-click="unmark-self"
+                    phx-value-id={app.id}
+                    class="btn btn-ghost btn-xs"
+                  >
+                    Unmark
+                  </button>
+                  <button
+                    :if={!app.self}
+                    id={"mark-self-#{app.id}"}
+                    type="button"
+                    phx-click="mark-self"
+                    phx-value-id={app.id}
+                    class="btn btn-ghost btn-xs"
+                    title="Mark as this deployment"
+                  >
+                    Mark self
                   </button>
                 </td>
               </tr>
@@ -325,26 +388,6 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceAppsLive do
               <.button class="btn btn-primary" phx-disable-with="Saving...">Save</.button>
             </div>
           </.form>
-        </.modal>
-
-        <.modal :if={@modal == :delete and @modal_app} id="delete-app-modal" title="Remove app">
-          <p id="delete-app-message">
-            Remove {@modal_app.name}? Its API keys will be deleted and their secrets
-            wiped.
-          </p>
-          <div class="modal-action">
-            <.button
-              id="confirm-delete-app"
-              phx-click="confirm-delete"
-              class="btn btn-error"
-              phx-disable-with="Removing..."
-            >
-              Remove
-            </.button>
-            <.button id="cancel-delete-app" phx-click="close-modal" class="btn btn-ghost">
-              Cancel
-            </.button>
-          </div>
         </.modal>
       </div>
     </Layouts.admin>

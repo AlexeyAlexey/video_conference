@@ -31,6 +31,26 @@ defmodule VideoConference.AdminPortal.StreamService.RestAPITest do
     |> send_resp(status, body)
   end
 
+  defp echo_json_conn(conn, status \\ 200, body \\ ~s|{"key_id":"kid-1"}|) do
+    {:ok, raw_body, conn} = read_body(conn)
+
+    send(
+      self(),
+      {:request,
+       %{
+         method: conn.method,
+         request_path: conn.request_path,
+         host: conn.host,
+         x_api_key: get_req_header(conn, "x-api-key"),
+         body: Jason.decode!(raw_body)
+       }}
+    )
+
+    conn
+    |> put_resp_content_type("application/json")
+    |> send_resp(status, body)
+  end
+
   test "available_countries/2 calls the remote endpoint with the X-API-Key" do
     stub(&echo_conn/1)
 
@@ -47,24 +67,37 @@ defmodule VideoConference.AdminPortal.StreamService.RestAPITest do
     assert request.x_api_key == ["aak_secret_value"]
   end
 
-  test "connection_info/3 sends repeated country_codes params" do
-    stub(&echo_conn(&1, 200, ~s|[{"country_code":"us","url":"wss://s.example.com"}]|))
+  test "connection_info/3 posts the keys list as a JSON body" do
+    stub(
+      &echo_json_conn(&1, 200, ~s|[{"key":"a","country_code":"us","url":"wss://s.example.com"}]|)
+    )
+
+    keys = [
+      %{key: "link/video", country_code: "us"},
+      %{key: "link/audio", country_code: "gb"}
+    ]
 
     assert {:ok, [%{"country_code" => "us"} | _]} =
              RestAPI.connection_info(
                "https://stream.example.com",
                "aak_secret_value",
-               ["us", "gb"]
+               keys
              )
 
     assert_received {:request, request}
-    assert request.method == "GET"
+    assert request.method == "POST"
 
     assert request.request_path ==
              "/stream-server-admin/api/application/connection-info"
 
-    assert request.query_string == "country_codes=us&country_codes=gb"
     assert request.x_api_key == ["aak_secret_value"]
+
+    assert request.body == %{
+             "keys" => [
+               %{"key" => "link/video", "country_code" => "us"},
+               %{"key" => "link/audio", "country_code" => "gb"}
+             ]
+           }
   end
 
   test "maps error statuses to {:error, status, body} without raising" do
@@ -84,26 +117,6 @@ defmodule VideoConference.AdminPortal.StreamService.RestAPITest do
   end
 
   describe "public-keys endpoints" do
-    defp echo_json_conn(conn, status \\ 200, body \\ ~s|{"key_id":"kid-1"}|) do
-      {:ok, raw_body, conn} = read_body(conn)
-
-      send(
-        self(),
-        {:request,
-         %{
-           method: conn.method,
-           request_path: conn.request_path,
-           host: conn.host,
-           x_api_key: get_req_header(conn, "x-api-key"),
-           body: Jason.decode!(raw_body)
-         }}
-      )
-
-      conn
-      |> put_resp_content_type("application/json")
-      |> send_resp(status, body)
-    end
-
     test "add_public_key/3 posts the params as a JSON body" do
       stub(&echo_json_conn/1)
 

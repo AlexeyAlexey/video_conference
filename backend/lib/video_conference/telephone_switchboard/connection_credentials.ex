@@ -13,9 +13,12 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
         stream_type: stream_type,
         conference_id: conference_id,
         participant_id: participant_id,
-        host: host
+        host: host,
+        uri: uri,
+        cert_hash: cert_hash
       )
-      when stream_type in @stream_type and is_binary(host) and is_integer(participant_id) do
+      when stream_type in @stream_type and is_binary(host) and is_integer(participant_id) and
+             is_binary(uri) do
     token_params = %{
       room_id: "#{connection_type}/#{stream_type}/#{conference_id}",
       participant_id: participant_id,
@@ -27,31 +30,12 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
       }
     }
 
-    case stream_type do
-      "video" ->
-        {:ok,
-         %{
-           "switchboard_video_uri" => video_uri(token_params),
-           "switchboard_video_server_cert_hash" => stream_server_hash()
-         }}
-
-      "audio" ->
-        {:ok,
-         %{
-           "switchboard_audio_uri" => audio_uri(token_params),
-           "switchboard_audio_server_cert_hash" => stream_server_hash()
-         }}
-
-      "event" ->
-        {:ok,
-         %{
-           "switchboard_event_uri" => event_uri(token_params),
-           "switchboard_event_server_cert_hash" => stream_server_hash()
-         }}
-
-      _ ->
-        {:error, "Invalid stream type"}
-    end
+    {:ok,
+     %{
+       "switchboard_#{stream_type}_uri" =>
+         "#{uri}/#{stream_type}?auth_token=#{switchboard_auth_token(token_params)}",
+       "switchboard_#{stream_type}_server_cert_hash" => cert_hash
+     }}
   end
 
   def for(
@@ -120,7 +104,9 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
         stream_type: stream_type,
         conference_id: _conference_id,
         participant_id: _participant_id,
-        host: _host
+        host: _host,
+        uri: _uri,
+        cert_hash: _cert_hash
       )
       when stream_type not in @stream_type do
     {:error, "stream_type_format_is_wrong"}

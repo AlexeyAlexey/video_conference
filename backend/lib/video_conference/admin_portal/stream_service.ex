@@ -5,13 +5,13 @@ defmodule VideoConference.AdminPortal.StreamService do
   Keeps the local registry of remote stream service applications — their
   remote ids, base URLs, and `aak_` API key secrets — that the
   `StreamService.RestAPI` client scope calls the remote stream service
-  API on behalf of. Apps and keys are soft-deleted (`deleted_at`) and
-  guarded by `lock_version` optimistic locking; deleting a record also
-  wipes stored secrets.
+  API on behalf of. Apps cannot be deleted — `enabled` activates or
+  deactivates them. Keys are soft-deleted (`deleted_at`) and every write
+  is guarded by `lock_version` optimistic locking; deleting a key also
+  wipes its stored secret.
   """
 
   import Ecto.Query, warn: false
-  alias Ecto.Multi
   alias VideoConference.Repo
 
   alias VideoConference.AdminPortal.StreamService.KeyEncryption
@@ -96,51 +96,63 @@ defmodule VideoConference.AdminPortal.StreamService do
     |> Repo.update(stale_error_field: :lock_version)
   end
 
+  @doc """
+  Marks a stream service app as `self` — the record representing this
+  deployment. Fails on the `self` field when another non-deleted app
+  already carries the flag.
+
+  Accepts an app id or a loaded `%StreamServiceApp{}` — see
+  `rename_app/2`.
+  """
+  def mark_app_self(app_or_id), do: set_app_self(app_or_id, true)
+
+  @doc """
+  Unmarks a stream service app's `self` flag, freeing it for another
+  app. Always allowed.
+
+  Accepts an app id or a loaded `%StreamServiceApp{}` — see
+  `rename_app/2`.
+  """
+  def unmark_app_self(app_or_id), do: set_app_self(app_or_id, false)
+
+  defp set_app_self(app_or_id, self) do
+    app_or_id
+    |> fetch_app()
+    |> StreamServiceApp.self_changeset(%{"self" => self})
+    |> Repo.update(stale_error_field: :lock_version)
+  end
+
   defp fetch_app(%StreamServiceApp{} = app), do: app
   defp fetch_app(id), do: get_app!(id)
+
+  @doc """
+  Enables a stream service app. Apps are created disabled.
+
+  Accepts an app id or a loaded `%StreamServiceApp{}` — see
+  `rename_app/2`.
+  """
+  def enable_app(app_or_id), do: set_app_enabled(app_or_id, true)
+
+  @doc """
+  Disables a stream service app. Always allowed.
+
+  Accepts an app id or a loaded `%StreamServiceApp{}` — see
+  `rename_app/2`.
+  """
+  def disable_app(app_or_id), do: set_app_enabled(app_or_id, false)
+
+  defp set_app_enabled(app_or_id, enabled) do
+    app_or_id
+    |> fetch_app()
+    |> StreamServiceApp.enabled_changeset(%{"enabled" => enabled})
+    |> Repo.update(stale_error_field: :lock_version)
+  end
 
   @doc """
   Returns an `%Ecto.Changeset{}` for tracking app changes.
   """
   def change_app(%StreamServiceApp{} = app, attrs \\ %{}) do
     StreamServiceApp.changeset(app, attrs)
-  end
-
-  @doc """
-  Soft-deletes a stream service app and cascades: all of its API keys
-  are soft-deleted and their `api_key` secrets nulled in the same
-  transaction.
-  """
-  def delete_app(%StreamServiceApp{} = app) do
-    now = DateTime.utc_now()
-
-    Multi.new()
-    |> Multi.update(
-      :app,
-      StreamServiceApp.delete_changeset(app, now),
-      stale_error_field: :lock_version
-    )
-    |> Multi.update_all(
-      :api_keys,
-      from(k in StreamServiceAppApiKey,
-        where: k.stream_service_app_id == ^app.id and is_nil(k.deleted_at)
-      ),
-      set: [deleted_at: now, api_key: nil],
-      inc: [lock_version: 1]
-    )
-    |> Multi.update_all(
-      :signing_keys,
-      from(k in StreamServiceSigningKey,
-        where: k.stream_service_app_id == ^app.id and is_nil(k.deleted_at)
-      ),
-      set: [deleted_at: now, private_key: nil],
-      inc: [lock_version: 1]
-    )
-    |> Repo.transaction()
-    |> case do
-      {:ok, %{app: app}} -> {:ok, app}
-      {:error, :app, %Ecto.Changeset{} = changeset, _changes} -> {:error, changeset}
-    end
   end
 
   ## API keys
@@ -257,6 +269,18 @@ defmodule VideoConference.AdminPortal.StreamService do
     )
   end
 
+  @doc """
+  Returns the `self` app's remote credential — `{:ok, host,
+  decrypted_secret}` of the app marked `self` and its enabled API key,
+  for remote stream service calls made on this deployment's own
+  behalf. Returns `{:error, :no_self_app}` when no non-deleted app is
+  marked `self`, and `{:error, :no_enabled_api_key}` when it has no
+  enabled key or its stored secret fails to decrypt.
+  """
+  def self_credential do
+    enabled_api_key_secret(nil, self_app: true)
+  end
+
   # Resolves the app's remote credential — the live app's remote
   # `host` plus the decrypted secret of its enabled API key (at most
   # one exists per the enabled uniqueness constraint). Returns
@@ -273,8 +297,33 @@ defmodule VideoConference.AdminPortal.StreamService do
           select: {a.host, k}
       )
 
-    with {host, %StreamServiceAppApiKey{} = api_key} <- credential,
-         {:ok, secret} <- decrypt_api_key(api_key) do
+    case credential do
+      {host, api_key} -> decrypt_credential(host, api_key)
+      nil -> {:error, :no_enabled_api_key}
+    end
+  end
+
+  # Single-query variant for the `self` app: the app drives the query
+  # and its enabled key is left-joined, so a missing self app
+  # (`:no_self_app`) stays distinguishable from a self app without an
+  # enabled key (`:no_enabled_api_key`).
+  defp enabled_api_key_secret(_app_id, self_app: true) do
+    Repo.one(
+      from a in StreamServiceApp,
+        left_join: k in assoc(a, :api_keys),
+        on: is_nil(k.deleted_at) and k.enabled == true,
+        where: a.self == true and is_nil(a.deleted_at),
+        select: {a.host, k}
+    )
+    |> case do
+      nil -> {:error, :no_self_app}
+      {_host, nil} -> {:error, :no_enabled_api_key}
+      {host, api_key} -> decrypt_credential(host, api_key)
+    end
+  end
+
+  defp decrypt_credential(host, %StreamServiceAppApiKey{} = api_key) do
+    with {:ok, secret} <- decrypt_api_key(api_key) do
       {:ok, host, secret}
     else
       _ -> {:error, :no_enabled_api_key}

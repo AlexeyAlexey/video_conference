@@ -1568,22 +1568,22 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
   end
 
   describe "stream_servers/1" do
-    test "returns the least-loaded assigned server per country" do
+    test "returns every assigned server grouped by country" do
       application = application_fixture()
       other = application_fixture()
-      de_idle = stream_server_fixture(%{"name" => "z-idle", "country" => "de"})
-      de_busy = stream_server_fixture(%{"name" => "a-busy", "country" => "de"})
+      de_one = stream_server_fixture(%{"name" => "de-one", "country" => "de"})
+      de_two = stream_server_fixture(%{"name" => "de-two", "country" => "de"})
       us = stream_server_fixture(%{"country" => "us"})
       no_country = stream_server_fixture(%{"name" => "no-country"})
       _unassigned = stream_server_fixture(%{"country" => "jp"})
       foreign = stream_server_fixture(%{"country" => "fr"})
 
-      {:ok, _} = StreamServers.update_stream_server_load(de_idle.id, 10)
-      {:ok, _} = StreamServers.update_stream_server_load(de_busy.id, 90)
+      {:ok, _} = StreamServers.update_stream_server_load(de_one.id, 10)
+      {:ok, _} = StreamServers.update_stream_server_load(de_two.id, 90)
 
       for {server, app} <- [
-            {de_idle, application},
-            {de_busy, application},
+            {de_one, application},
+            {de_two, application},
             {us, application},
             {no_country, application},
             {foreign, other}
@@ -1591,17 +1591,19 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         {:ok, _} = StreamServers.assign_application(server.id, app.id)
       end
 
-      groups =
+      pools =
         Applications.stream_servers(
           application_id: application.id,
-          country_codes: [],
-          min_loaded: true
+          country_codes: []
         )
 
-      assert map_size(groups) == 3
-      assert groups["de"].id == de_idle.id
-      assert groups["us"].id == us.id
-      assert groups[nil].id == no_country.id
+      assert map_size(pools) == 3
+
+      assert Enum.map(pools["de"], & &1.id) |> Enum.sort() ==
+               Enum.sort([de_one.id, de_two.id])
+
+      assert Enum.map(pools["us"], & &1.id) == [us.id]
+      assert Enum.map(pools[nil], & &1.id) == [no_country.id]
     end
 
     test "filters by the country_codes list" do
@@ -1615,16 +1617,15 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
         {:ok, _} = StreamServers.assign_application(server.id, application.id)
       end
 
-      groups =
+      pools =
         Applications.stream_servers(
           application_id: application.id,
-          country_codes: ["de", "us"],
-          min_loaded: true
+          country_codes: ["de", "us"]
         )
 
-      assert map_size(groups) == 2
-      assert groups["de"].id == de.id
-      assert groups["us"].id == us.id
+      assert map_size(pools) == 2
+      assert Enum.map(pools["de"], & &1.id) == [de.id]
+      assert Enum.map(pools["us"], & &1.id) == [us.id]
     end
 
     test "returns %{} when the application has no assigned servers" do
@@ -1634,8 +1635,7 @@ defmodule VideoConference.StreamServerAdminPortal.ApplicationsTest do
 
       assert Applications.stream_servers(
                application_id: application.id,
-               country_codes: [],
-               min_loaded: true
+               country_codes: []
              ) == %{}
     end
   end

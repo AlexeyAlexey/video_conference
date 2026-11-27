@@ -6,8 +6,6 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceAppsLiveTest do
   import VideoConference.StreamServiceFixtures
 
   alias VideoConference.AdminPortal.StreamService
-  alias VideoConference.AdminPortal.StreamService.StreamServiceAppApiKey
-  alias VideoConference.Repo
 
   setup %{conn: conn} do
     admin = admin_fixture()
@@ -33,8 +31,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceAppsLiveTest do
   test "lists all non-deleted apps", %{conn: conn} do
     app = app_fixture(%{"name" => "prod", "host" => "https://prod.example.com"})
     other = app_fixture(%{"name" => "staging"})
-    deleted = app_fixture(%{"name" => "old"})
-    {:ok, _} = StreamService.delete_app(deleted)
+    deleted = app_fixture(%{"name" => "old"}) |> soft_delete_app()
 
     {:ok, lv, html} = live(conn, "/admin/stream-service/apps")
 
@@ -206,39 +203,79 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceAppsLiveTest do
     assert has_element?(lv, "#edit-host-modal")
   end
 
-  test "delete asks for confirmation and cancel keeps the app", %{conn: conn} do
-    app = app_fixture()
-
-    {:ok, lv, _html} = live(conn, "/admin/stream-service/apps")
-
-    lv |> element("#delete-app-#{app.id}") |> render_click()
-
-    assert has_element?(lv, "#delete-app-modal")
-    assert has_element?(lv, "#delete-app-message", app.name)
-
-    lv |> element("#cancel-delete-app") |> render_click()
-
-    refute has_element?(lv, "#delete-app-modal")
-    assert StreamService.get_app!(app.id).id == app.id
-  end
-
-  test "confirming delete removes the app and cascade-deletes its keys",
+  test "toggling the enabled checkbox enables and disables the app",
        %{conn: conn} do
     app = app_fixture()
-    key = api_key_fixture(app)
 
     {:ok, lv, _html} = live(conn, "/admin/stream-service/apps")
 
-    lv |> element("#delete-app-#{app.id}") |> render_click()
-    lv |> element("#confirm-delete-app") |> render_click()
+    lv |> element("#enabled-app-#{app.id}") |> render_click()
 
-    refute has_element?(lv, "#app-row-#{app.id}")
+    assert StreamService.get_app!(app.id).enabled == true
+    assert has_element?(lv, "#enabled-app-#{app.id}[checked]")
 
-    assert_raise Ecto.NoResultsError, fn -> StreamService.get_app!(app.id) end
-    assert_raise Ecto.NoResultsError, fn -> StreamService.get_api_key!(key.id) end
+    lv |> element("#enabled-app-#{app.id}") |> render_click()
 
-    row = Repo.get(StreamServiceAppApiKey, key.id)
-    assert row.deleted_at != nil
-    assert row.api_key == nil
+    assert StreamService.get_app!(app.id).enabled == false
+    refute has_element?(lv, "#enabled-app-#{app.id}[checked]")
+  end
+
+  test "apps cannot be removed — no delete control is rendered",
+       %{conn: conn} do
+    app = app_fixture()
+
+    {:ok, lv, _html} = live(conn, "/admin/stream-service/apps")
+
+    refute has_element?(lv, "#delete-app-#{app.id}")
+    assert has_element?(lv, "#app-row-#{app.id}")
+  end
+
+  test "marks and unmarks an app as self", %{conn: conn} do
+    app = app_fixture()
+
+    {:ok, lv, _html} = live(conn, "/admin/stream-service/apps")
+
+    assert has_element?(lv, "#mark-self-#{app.id}")
+    refute has_element?(lv, "#self-marker-#{app.id}")
+
+    lv |> element("#mark-self-#{app.id}") |> render_click()
+
+    assert StreamService.get_app!(app.id).self == true
+    assert has_element?(lv, "#self-marker-#{app.id}")
+    assert has_element?(lv, "#unmark-self-#{app.id}")
+    refute has_element?(lv, "#mark-self-#{app.id}")
+
+    lv |> element("#unmark-self-#{app.id}") |> render_click()
+
+    assert StreamService.get_app!(app.id).self == false
+    refute has_element?(lv, "#self-marker-#{app.id}")
+    assert has_element?(lv, "#mark-self-#{app.id}")
+  end
+
+  test "shows the self marker for a marked app", %{conn: conn} do
+    app = app_fixture()
+    other = app_fixture()
+    {:ok, _} = StreamService.mark_app_self(app)
+
+    {:ok, lv, _html} = live(conn, "/admin/stream-service/apps")
+
+    assert has_element?(lv, "#self-marker-#{app.id}")
+    refute has_element?(lv, "#self-marker-#{other.id}")
+  end
+
+  test "marking a second app as self surfaces the error", %{conn: conn} do
+    app = app_fixture()
+    other = app_fixture()
+    {:ok, _} = StreamService.mark_app_self(app)
+
+    {:ok, lv, _html} = live(conn, "/admin/stream-service/apps")
+
+    html = lv |> element("#mark-self-#{other.id}") |> render_click()
+
+    assert html =~ "only one app can be marked as self"
+    assert StreamService.get_app!(other.id).self == false
+    assert StreamService.get_app!(app.id).self == true
+    refute has_element?(lv, "#self-marker-#{other.id}")
+    assert has_element?(lv, "#self-marker-#{app.id}")
   end
 end

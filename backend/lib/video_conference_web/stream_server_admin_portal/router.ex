@@ -28,7 +28,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Router do
   scope "/api/application", VideoConferenceWeb.StreamServerAdminPortal.Applications do
     pipe_through [:api, ApiKeyAuth]
 
-    get "/connection-info", ConnectionInfoController, :show
+    post "/connection-info", ConnectionInfoController, :show
     get "/available-countries", ConnectionInfoController, :available_countries
 
     get "/public-keys", PublicKeysController, :index

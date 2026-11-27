@@ -1,47 +1,99 @@
 defmodule VideoConference.StreamServerAdminPortal.Applications.ConnectionInfo do
   @moduledoc """
   Resolves an application's stream server connection info — the `url`
-  (`"https://" <> host`) and `cert_hash` (when stored) of the
-  least-loaded stream server assigned to the application per country,
-  via `Applications.stream_servers/1`.
+  (`"https://" <> host`) and `cert_hash` (when stored) of the stream
+  server rendezvous-selected per `key` over the application's assigned
+  pool in the entry's country, via `Applications.stream_servers/1`.
   """
 
   alias VideoConference.StreamServerAdminPortal.Applications
 
+  @country_code_pattern ~r/^[a-z]{2}$/i
+
   @doc """
-  Resolves `country_codes` — a list of ISO alpha-2 codes,
-  case-insensitive and duplicates allowed — to a list of
-  `%{country_code:, url:, cert_hash?:}` entries, one per requested
-  code in request order (duplicates preserved). Codes are normalized
-  to the stored lowercase format, so `"US"` resolves as `"us"`.
+  Resolves `keys` — a list of `{"key", "country_code"}` entries (atom-
+  or string-keyed maps) — to a list of `%{key:, country_code:, url:,
+  cert_hash?:}` entries, one per requested entry in request order.
+  Country codes are normalized to the stored lowercase format, so
+  `"US"` resolves as `"us"`.
+
+  Each entry's server is selected statelessly by rendezvous (HRW)
+  hashing `key <> ":" <> server.id` over the entry's country pool and
+  taking the highest-ranked server — the same `(application, key,
+  country, pool)` always yields the same server, and `load` does not
+  participate.
+
+  Every entry's `key` must be a non-empty string and `country_code`
+  an ISO alpha-2 code (matched case-insensitively); a malformed entry
+  returns `{:error, :invalid_keys}`.
 
   Returns `{:error, :unprocessable_entity, codes}` naming the unique
   normalized codes whose country has no assigned server.
   """
-  def execute(application_id: application_id, country_codes: country_codes)
-      when is_list(country_codes) do
-    country_codes = Enum.map(country_codes, &String.downcase/1)
-    codes = Enum.uniq(country_codes)
+  def execute(application_id: application_id, keys: keys) when is_list(keys) do
+    with {:ok, entries} <- convert(keys),
+         :ok <- validate(entries) do
+      resolve(application_id, entries)
+    end
+  end
 
-    groups =
+  defp convert(keys) do
+    {:ok, Enum.map(keys, &entry/1)}
+  end
+
+  defp entry(%{"key" => key, "country_code" => country_code}),
+    do: entry(%{key: key, country_code: country_code})
+
+  defp entry(%{key: key, country_code: country_code})
+       when is_binary(country_code),
+       do: %{key: key, country_code: String.downcase(country_code)}
+
+  defp entry(entry) when is_map(entry), do: Map.take(entry, [:key, :country_code])
+  defp entry(_entry), do: %{}
+
+  defp validate(entries) do
+    if Enum.all?(entries, &valid_entry?/1) do
+      :ok
+    else
+      {:error, :invalid_keys}
+    end
+  end
+
+  defp valid_entry?(%{key: key, country_code: country_code})
+       when is_binary(key) and is_binary(country_code) do
+    key != "" and Regex.match?(@country_code_pattern, country_code)
+  end
+
+  defp valid_entry?(_entry), do: false
+
+  defp resolve(application_id, entries) do
+    codes = entries |> Enum.map(& &1.country_code) |> Enum.uniq()
+
+    pools =
       Applications.stream_servers(
         application_id: application_id,
-        country_codes: codes,
-        min_loaded: true
+        country_codes: codes
       )
 
-    unsatisfiable = for code <- codes, not Map.has_key?(groups, code), do: code
+    unsatisfiable = for code <- codes, not Map.has_key?(pools, code), do: code
 
     if unsatisfiable == [] do
-      {:ok, Enum.map(country_codes, &connection_info(&1, groups[&1]))}
+      {:ok, Enum.map(entries, &connection_info(&1, pools[&1.country_code]))}
     else
       {:error, :unprocessable_entity, unsatisfiable}
     end
   end
 
-  defp connection_info(code, server) do
-    %{country_code: code, url: "https://" <> server.host}
+  # TODO: encapsulate pool and router logic (in memory DB)
+  defp connection_info(%{key: key, country_code: country_code}, pool) do
+    server = rendezvous_select(key, pool)
+
+    %{key: key, country_code: country_code, url: "https://" <> server.host}
     |> maybe_put_cert_hash(server.cert_hash)
+  end
+
+  defp rendezvous_select(key, pool) do
+    Enum.max_by(pool, fn server -> :crypto.hash(:sha256, key <> ":" <> server.id) end)
   end
 
   defp maybe_put_cert_hash(info, cert_hash) when cert_hash in [nil, ""], do: info

@@ -1,6 +1,5 @@
 defmodule VideoConference.TelephoneSwitchboard.SharedLinks do
   import Ecto.Query, warn: false
-  require Logger
 
   alias VideoConference.Repo
 
@@ -8,8 +7,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks do
   alias VideoConference.Accounts.Scope
   alias VideoConference.Accounts.Phone
 
-  alias VideoConference.TelephoneSwitchboard.SharedLinks
-  alias VideoConference.TelephoneSwitchboard.ConnectionCredentials
+  alias VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
   def connection_credentials(
         link_id: link_id,
@@ -17,20 +15,16 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks do
         stream_types: stream_types
       )
       when is_binary(link_id) and is_binary(password) do
-    with {:ok, shared_link} <- SharedLinks.one_by(link_id: link_id),
-         :ok <- check_password_if_required(shared_link, password),
-         {:ok, credentials} <- provide_credentials(link_id: link_id, stream_types: stream_types) do
-      {:ok, credentials}
-    end
+    ConnectionCredentials.execute(
+      link_id: link_id,
+      password: password,
+      stream_types: stream_types
+    )
   end
 
   def connection_credentials(link_id: link_id, stream_types: stream_types)
       when is_binary(link_id) do
-    with {:ok, shared_link} <- SharedLinks.one_by(link_id: link_id),
-         :ok <- check_password_if_required(shared_link),
-         {:ok, credentials} <- provide_credentials(link_id: link_id, stream_types: stream_types) do
-      {:ok, credentials}
-    end
+    ConnectionCredentials.execute(link_id: link_id, stream_types: stream_types)
   end
 
   def one_by(link_id: link_id) do
@@ -170,80 +164,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks do
     end
   end
 
-  defp provide_credentials(link_id: link_id, stream_types: stream_types)
-       when is_list(stream_types) do
-    # TODO: use proper participant id
-    participant_id = System.unique_integer([:positive, :monotonic])
-    host = "local"
-
-    Enum.reduce_while(stream_types, %{}, fn type, acc ->
-      case ConnectionCredentials.for(
-             connection_type: "conference",
-             stream_type: type,
-             conference_id: link_id,
-             participant_id: participant_id,
-             host: host
-           ) do
-        {:ok, cred} -> {:cont, Map.merge(acc, cred)}
-        {:error, error} -> {:halt, {:error, error}}
-      end
-    end)
-    |> case do
-      {:error, error} ->
-        Logger.error("Failed provide credentials #{inspect(error)}")
-        {:error, error}
-
-      creds ->
-        {:ok, Map.put(creds, "participant_id", participant_id)}
-    end
-
-    # with {:ok, video_connection_cred} <-
-    #        ConnectionCredentials.for(
-    #          connection_type: "conference",
-    #          stream_type: "video",
-    #          conference_id: link_id,
-    #          participant_id: participant_id,
-    #          host: host
-    #        ),
-    #      {:ok, audio_connection_cred} <-
-    #        ConnectionCredentials.for(
-    #          connection_type: "conference",
-    #          stream_type: "audio",
-    #          conference_id: link_id,
-    #          participant_id: participant_id,
-    #          host: host
-    #        ) do
-    #   video_connection_cred
-    #   |> Map.merge(audio_connection_cred)
-    #   |> Map.put("participant_id", participant_id)
-    # else
-    #   {:error, "stream_type_format_is_wrong" = error} ->
-    #     Logger.error("Failed provide credentials #{inspect(error)}")
-
-    #     %{}
-    # end
-  end
-
   defp generate_link_id(%Scope{phone: %Phone{id: phone_id}}) do
     :crypto.hash(:sha256, "#{phone_id}" <> Ecto.UUID.generate()) |> Base.encode16()
-  end
-
-  defp check_password_if_required(%SharedLink{} = shared_link, password)
-       when is_binary(password) do
-    if SharedLink.password_required(shared_link) do
-      if SharedLink.valid_password?(shared_link, password),
-        do: :ok,
-        else: {:error, "invalid password"}
-    else
-      :ok
-    end
-  end
-
-  defp check_password_if_required(%SharedLink{} = shared_link) do
-    if SharedLink.password_required(shared_link) do
-      {:error, "requires password"}
-    else
-      :ok
-    end
   end
 end

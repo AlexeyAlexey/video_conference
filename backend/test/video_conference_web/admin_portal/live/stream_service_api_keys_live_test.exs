@@ -44,8 +44,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceApiKeysLiveTest do
        %{conn: conn} do
     app = app_fixture(%{"name" => "prod app"})
     other = app_fixture(%{"name" => "staging app"})
-    deleted = app_fixture(%{"name" => "old app"})
-    {:ok, _} = StreamService.delete_app(deleted)
+    app_fixture(%{"name" => "old app"}) |> soft_delete_app()
 
     key = api_key_fixture(app, %{"name" => "key-one"})
     other_key = api_key_fixture(other)

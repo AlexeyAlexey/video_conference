@@ -30,19 +30,18 @@ defmodule VideoConference.AdminPortal.StreamService.RestAPI do
   end
 
   @doc """
-  Calls the remote `connection-info` endpoint with `country_codes` sent
-  as repeated `country_codes` params, returning the JSON array of
-  `%{country_code, url, cert_hash?}` entries.
+  Calls the remote `connection-info` endpoint with `keys` sent as a
+  JSON body (`%{keys: keys}` — a list of `%{key, country_code}`
+  entries), returning the JSON array of `%{key, country_code, url,
+  cert_hash?}` entries.
 
   See `available_countries/2` for the `host` and `api_key` arguments.
   """
-  @spec connection_info(String.t(), String.t(), [String.t()]) ::
+  @spec connection_info(String.t(), String.t(), [map()]) ::
           {:ok, term()} | {:error, term()} | {:error, pos_integer(), term()}
-  def connection_info(host, api_key, country_codes)
-      when is_binary(api_key) and is_list(country_codes) do
-    params = for code <- country_codes, do: {:country_codes, code}
-
-    get(host, api_key, "#{@base_path}/connection-info", params)
+  def connection_info(host, api_key, keys)
+      when is_binary(api_key) and is_list(keys) do
+    post(host, api_key, "#{@base_path}/connection-info", %{keys: keys})
   end
 
   @doc """

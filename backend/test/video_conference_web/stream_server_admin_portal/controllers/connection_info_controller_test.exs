@@ -11,7 +11,8 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
   defp request(conn, secret, params) do
     conn
     |> put_req_header("x-api-key", secret)
-    |> get(@path, params)
+    |> put_req_header("content-type", "application/json")
+    |> post(@path, Jason.encode!(params))
   end
 
   defp application_with_secret do
@@ -27,15 +28,19 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
     server
   end
 
-  describe "GET /stream-server-admin/api/application/connection-info" do
-    test "returns a connection info entry per requested code", %{conn: conn} do
+  describe "POST /stream-server-admin/api/application/connection-info" do
+    test "returns a connection info entry per requested key", %{conn: conn} do
       {application, secret} = application_with_secret()
       server = assigned_server(application, %{"country" => "de", "cert_hash" => "abc123"})
 
-      conn = request(conn, secret, %{"country_codes" => ["de"]})
+      conn =
+        request(conn, secret, %{
+          "keys" => [%{"key" => "room-a", "country_code" => "de"}]
+        })
 
       assert json_response(conn, 200) == [
                %{
+                 "key" => "room-a",
                  "country_code" => "de",
                  "url" => "https://" <> server.host,
                  "cert_hash" => "abc123"
@@ -43,22 +48,65 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
              ]
     end
 
-    test "preserves request order and duplicates", %{conn: conn} do
+    test "preserves request order and echoes each key", %{conn: conn} do
       {application, secret} = application_with_secret()
       de = assigned_server(application, %{"country" => "de"})
       us = assigned_server(application, %{"country" => "us"})
 
-      conn = request(conn, secret, %{"country_codes" => ["us", "de", "us"]})
+      conn =
+        request(conn, secret, %{
+          "keys" => [
+            %{"key" => "room-b", "country_code" => "us"},
+            %{"key" => "room-a", "country_code" => "de"}
+          ]
+        })
 
       assert json_response(conn, 200) == [
-               %{"country_code" => "us", "url" => "https://" <> us.host},
-               %{"country_code" => "de", "url" => "https://" <> de.host},
-               %{"country_code" => "us", "url" => "https://" <> us.host}
+               %{"key" => "room-b", "country_code" => "us", "url" => "https://" <> us.host},
+               %{"key" => "room-a", "country_code" => "de", "url" => "https://" <> de.host}
+             ]
+    end
+
+    test "the same key resolves to the same server across requests", %{conn: conn} do
+      {application, secret} = application_with_secret()
+
+      for _ <- 1..3, do: assigned_server(application, %{"country" => "de"})
+
+      body = %{"keys" => [%{"key" => "pinned", "country_code" => "de"}]}
+
+      first = json_response(request(conn, secret, body), 200)
+
+      assert [_entry] = first
+
+      for _ <- 1..3 do
+        assert json_response(request(build_conn(), secret, body), 200) == first
+      end
+    end
+
+    test "the same key resolves from each country's own pool", %{conn: conn} do
+      {application, secret} = application_with_secret()
+      de = assigned_server(application, %{"country" => "de"})
+      us = assigned_server(application, %{"country" => "us"})
+
+      de_conn =
+        request(conn, secret, %{"keys" => [%{"key" => "room", "country_code" => "de"}]})
+
+      us_conn =
+        request(build_conn(), secret, %{
+          "keys" => [%{"key" => "room", "country_code" => "us"}]
+        })
+
+      assert json_response(de_conn, 200) == [
+               %{"key" => "room", "country_code" => "de", "url" => "https://" <> de.host}
+             ]
+
+      assert json_response(us_conn, 200) == [
+               %{"key" => "room", "country_code" => "us", "url" => "https://" <> us.host}
              ]
     end
 
     test "rejects a request without an X-API-Key header", %{conn: conn} do
-      conn = get(conn, @path, %{"country_codes" => ["de"]})
+      conn = post(conn, @path, %{"keys" => [%{"key" => "a", "country_code" => "de"}]})
 
       assert json_response(conn, 401) == %{"errors" => %{"detail" => "Unauthorized"}}
     end
@@ -66,7 +114,10 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
     test "rejects a valid stream server (ssak_) credential", %{conn: conn} do
       {_key, ssak_secret} = stream_server_api_key_with_secret_fixture(stream_server_fixture())
 
-      conn = request(conn, ssak_secret, %{"country_codes" => ["de"]})
+      conn =
+        request(conn, ssak_secret, %{
+          "keys" => [%{"key" => "a", "country_code" => "de"}]
+        })
 
       assert json_response(conn, 401) == %{"errors" => %{"detail" => "Unauthorized"}}
     end
@@ -76,7 +127,8 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
       {key, secret} = api_key_with_secret_fixture(application)
       {:ok, _} = Applications.disable_api_key(key.id)
 
-      conn = request(conn, secret, %{"country_codes" => ["de"]})
+      conn =
+        request(conn, secret, %{"keys" => [%{"key" => "a", "country_code" => "de"}]})
 
       assert json_response(conn, 401)
     end
@@ -85,26 +137,38 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
       {application, secret} = application_with_secret()
       {:ok, _} = Applications.disable_application(application.id)
 
-      conn = request(conn, secret, %{"country_codes" => ["de"]})
+      conn =
+        request(conn, secret, %{"keys" => [%{"key" => "a", "country_code" => "de"}]})
 
       assert json_response(conn, 401) == %{"errors" => %{"detail" => "Unauthorized"}}
     end
 
-    test "rejects malformed or missing country_codes params" do
+    test "rejects a malformed or missing keys body" do
       {_application, secret} = application_with_secret()
 
       for params <- [
             %{},
-            %{"country_codes" => "de"},
-            %{"country_codes" => %{"code" => "de"}},
-            %{"country_codes" => []},
-            %{"country_codes" => ["us", "gb", "de", "fr", "jp"]},
-            %{"country_codes" => [1]},
-            %{"country_codes" => [nil]},
-            %{"country_codes" => ["any"]},
-            %{"country_codes" => ["usa"]},
-            %{"country_codes" => ["d"]},
-            %{"country_codes" => ["d1"]}
+            %{"keys" => "de"},
+            %{"keys" => %{"key" => "a"}},
+            %{"keys" => []},
+            %{"keys" => [nil]},
+            %{"keys" => [1]},
+            %{"keys" => [%{"country_code" => "de"}]},
+            %{"keys" => [%{"key" => "a"}]},
+            %{"keys" => [%{"key" => "", "country_code" => "de"}]},
+            %{"keys" => [%{"key" => 1, "country_code" => "de"}]},
+            %{"keys" => [%{"key" => "a", "country_code" => 1}]},
+            %{"keys" => [%{"key" => "a", "country_code" => nil}]},
+            %{"keys" => [%{"key" => "a", "country_code" => "any"}]},
+            %{"keys" => [%{"key" => "a", "country_code" => "usa"}]},
+            %{"keys" => [%{"key" => "a", "country_code" => "d"}]},
+            %{"keys" => [%{"key" => "a", "country_code" => "d1"}]},
+            %{
+              "keys" => [
+                %{"key" => "a", "country_code" => "de"}
+                | List.duplicate(%{"key" => "b", "country_code" => "us"}, 4)
+              ]
+            }
           ] do
         conn =
           Phoenix.ConnTest.build_conn()
@@ -114,52 +178,67 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
       end
     end
 
-    test "counts only distinct codes toward the limit", %{conn: conn} do
+    test "accepts duplicate key values", %{conn: conn} do
+      {application, secret} = application_with_secret()
+      de = assigned_server(application, %{"country" => "de"})
+      us = assigned_server(application, %{"country" => "us"})
+
+      conn =
+        request(conn, secret, %{
+          "keys" => [
+            %{"key" => "same", "country_code" => "de"},
+            %{"key" => "same", "country_code" => "us"}
+          ]
+        })
+
+      assert json_response(conn, 200) == [
+               %{
+                 "key" => "same",
+                 "country_code" => "de",
+                 "url" => "https://" <> de.host
+               },
+               %{
+                 "key" => "same",
+                 "country_code" => "us",
+                 "url" => "https://" <> us.host
+               }
+             ]
+    end
+
+    test "accepts up to 4 keys", %{conn: conn} do
       {application, secret} = application_with_secret()
       server = assigned_server(application, %{"country" => "de"})
 
+      keys = for i <- 1..4, do: %{"key" => "key-#{i}", "country_code" => "de"}
+
+      conn = request(conn, secret, %{"keys" => keys})
+
+      assert json_response(conn, 200) ==
+               Enum.map(keys, fn key ->
+                 %{
+                   "key" => key["key"],
+                   "country_code" => "de",
+                   "url" => "https://" <> server.host
+                 }
+               end)
+    end
+
+    test "country codes are case insensitive", %{conn: conn} do
+      {application, secret} = application_with_secret()
+      de = assigned_server(application, %{"country" => "de"})
+      us = assigned_server(application, %{"country" => "us"})
+
       conn =
-        request(conn, secret, %{"country_codes" => ["de", "de", "de", "de", "de"]})
-
-      entry = %{"country_code" => "de", "url" => "https://" <> server.host}
-      assert json_response(conn, 200) == List.duplicate(entry, 5)
-    end
-
-    test "country_codes are case insensitive", %{conn: conn} do
-      {application, secret} = application_with_secret()
-      de = assigned_server(application, %{"country" => "de"})
-      us = assigned_server(application, %{"country" => "us"})
-
-      conn = request(conn, secret, %{"country_codes" => ["US", "De"]})
+        request(conn, secret, %{
+          "keys" => [
+            %{"key" => "a", "country_code" => "US"},
+            %{"key" => "b", "country_code" => "De"}
+          ]
+        })
 
       assert json_response(conn, 200) == [
-               %{"country_code" => "us", "url" => "https://" <> us.host},
-               %{"country_code" => "de", "url" => "https://" <> de.host}
-             ]
-    end
-
-    test "selects the least-loaded assigned server for a country", %{conn: conn} do
-      {application, secret} = application_with_secret()
-      _busy = assigned_server(application, %{"name" => "a-busy", "country" => "de"}, 40)
-      idle = assigned_server(application, %{"name" => "z-idle", "country" => "de"}, 10)
-
-      conn = request(conn, secret, %{"country_codes" => ["de"]})
-
-      assert json_response(conn, 200) == [
-               %{"country_code" => "de", "url" => "https://" <> idle.host}
-             ]
-    end
-
-    test "each code resolves independently", %{conn: conn} do
-      {application, secret} = application_with_secret()
-      de = assigned_server(application, %{"country" => "de"})
-      us = assigned_server(application, %{"country" => "us"})
-
-      conn = request(conn, secret, %{"country_codes" => ["de", "us"]})
-
-      assert json_response(conn, 200) == [
-               %{"country_code" => "de", "url" => "https://" <> de.host},
-               %{"country_code" => "us", "url" => "https://" <> us.host}
+               %{"key" => "a", "country_code" => "us", "url" => "https://" <> us.host},
+               %{"key" => "b", "country_code" => "de", "url" => "https://" <> de.host}
              ]
     end
 
@@ -167,7 +246,15 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
       {application, secret} = application_with_secret()
       _us = assigned_server(application, %{"country" => "us"})
 
-      conn = request(conn, secret, %{"country_codes" => ["us", "de", "de", "fr"]})
+      conn =
+        request(conn, secret, %{
+          "keys" => [
+            %{"key" => "a", "country_code" => "us"},
+            %{"key" => "b", "country_code" => "de"},
+            %{"key" => "c", "country_code" => "de"},
+            %{"key" => "d", "country_code" => "fr"}
+          ]
+        })
 
       assert %{"errors" => %{"detail" => "No stream server available", "country_codes" => codes}} =
                json_response(conn, 422)
@@ -178,7 +265,8 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
     test "returns 422 when no servers are assigned at all", %{conn: conn} do
       {_application, secret} = application_with_secret()
 
-      conn = request(conn, secret, %{"country_codes" => ["de"]})
+      conn =
+        request(conn, secret, %{"keys" => [%{"key" => "a", "country_code" => "de"}]})
 
       assert json_response(conn, 422) == %{
                "errors" => %{
@@ -192,10 +280,11 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
       {application, secret} = application_with_secret()
       server = assigned_server(application, %{"country" => "de"})
 
-      conn = request(conn, secret, %{"country_codes" => ["de"]})
+      conn =
+        request(conn, secret, %{"keys" => [%{"key" => "a", "country_code" => "de"}]})
 
       assert [%{"country_code" => "de"} = info] = json_response(conn, 200)
-      assert info == %{"country_code" => "de", "url" => "https://" <> server.host}
+      assert info == %{"key" => "a", "country_code" => "de", "url" => "https://" <> server.host}
       refute Map.has_key?(info, "cert_hash")
     end
   end
@@ -224,7 +313,11 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
 
       conn = available_countries_request(conn, secret)
 
-      assert json_response(conn, 200) == ["de", "gb", "us"]
+      assert json_response(conn, 200) == [
+               %{"country_code" => "de"},
+               %{"country_code" => "gb"},
+               %{"country_code" => "us"}
+             ]
     end
 
     test "returns [] when the application has no assigned servers", %{conn: conn} do

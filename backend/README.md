@@ -55,9 +55,9 @@ Copy `.env.example` to `.env` and `.env.test.example` to `.env.test`, then adjus
 | `SECRET_KEY_BASE` | Phoenix secret (64+ chars, generate with `mix phx.gen.secret`) |
 | `JWT_SECRET` | Secret used by Joken for auth tokens |
 | `TELEPHONE_SWITCHBOARD_PRIVET_KEY` | RSA private key (PEM) used to sign stream-server auth tokens |
-| `HTTP3_SERVER_HOST` | Stream server host |
-| `HTTP3_SERVER_PORT` | Stream server port (default `4433`) |
-| `HTTP3_SERVER_CERT_HASH` | SHA-256 hash of the stream server certificate — required when it uses a self-signed cert |
+| `HTTP3_SERVER_HOST` | Stream server host (phone-call flow only — shared links resolve the server via the registry) |
+| `HTTP3_SERVER_PORT` | Stream server port (default `4433`, phone-call flow only) |
+| `HTTP3_SERVER_CERT_HASH` | SHA-256 hash of the stream server certificate (phone-call flow only) — required when it uses a self-signed cert |
 | `SSL_KEY_PATH` / `SSL_CERT_PATH` | TLS key/cert paths |
 
 ### Running
@@ -113,14 +113,27 @@ Unlike the `/admin` portal, it uses its **own database**: `VideoConference.Strea
 | Endpoint | Credential | Purpose |
 |----------|------------|---------|
 | `GET /stream-server-admin/api/stream-server/public-key?application_id=&public_key_id=` | `ssak_` | Fetch an application's public key material; the calling server must be assigned to the application |
-| `GET /stream-server-admin/api/application/connection-info?country_codes=` | `aak_` | Resolve up to 4 ISO alpha-2 country codes to stream server connection info (`url`, `cert_hash`) for the calling application |
-| `GET /stream-server-admin/api/application/available-countries` | `aak_` | List country codes that have an assigned stream server |
+| `POST /stream-server-admin/api/application/connection-info` | `aak_` | Resolve `{"keys": [{"key", "country_code"}]}` (1–4 entries, non-empty keys, alpha-2 country codes) to stream server connection info (`url`, `cert_hash`) for the calling application — each key rendezvous-selects a server from that entry's country pool |
+| `GET /stream-server-admin/api/application/available-countries` | `aak_` | List `{"country_code": "..."}` entries for country codes that have an assigned stream server |
 
 A default application and API key are seeded by migration — set `DEFAULT_STREAM_SERVER_APP_ID` / `DEFAULT_STREAM_SERVER_API_KEY` before migrating to pin them.
 
 **Event store** — the portal context includes an append-only event store (`StreamServerAdminPortal.EventStore`, `events`/`streams`/`event_listeners` tables). Mutations record domain events on aggregate streams via `Ecto.Multi`; listener processes configured under `config :video_conference, :stream_server_admin_portal` (`event_listeners`, `event_listener_poll_interval`) poll stored events.
 
 **LiveView + `forward` caveat** — same as `/admin`: requests arrive stripped of the `/stream-server-admin` prefix, but LiveView channel mounts verify the public URL, so the router keeps prefixed **mirror `live` routes** solely for `route_info` resolution.
+
+### Connecting this deployment to the registry
+
+Shared-link conference credentials resolve their stream server dynamically: when a participant requests credentials, the backend calls the portal's `connection-info` API for the `{link_id}/{type}` keys and embeds the returned `url`/`cert_hash` into the signed auth tokens. For that to work, this deployment must be registered on both sides:
+
+1. In `/stream-server-admin`, create (or reuse) an **application** under `/stream-server-admin/applications` and assign it the stream servers that should serve it — set each server's **country** (`/stream-server-admin/stream-servers` → edit country) so per-country pools resolve correctly.
+2. Mint an `aak_` **application API key** for that application at `/stream-server-admin/api-keys` and copy the secret (shown once).
+3. In `/admin/stream-service/apps`, create a **stream service app** with the **same UUID** as the portal application and this deployment's base URL as its host (e.g. `http://localhost:4000`), then paste the `aak_` secret into its **API keys** (`/admin/stream-service/apps` → keys for that app).
+4. Mark the app **`self`** via its per-row toggle — at most one non-deleted app may carry the flag. The backend uses the self app's host + enabled API key secret (at most one API key may be enabled per app) to call `connection-info`.
+
+If no app is marked `self` (or it has no enabled API key), shared-link credential requests fail with `503`. Remote `422` responses (e.g. no server in the resolved country) pass through as `422`.
+
+> **Note:** the `HTTP3_SERVER_HOST` / `HTTP3_SERVER_PORT` / `HTTP3_SERVER_CERT_HASH` environment variables are now used **only** by the phone-call flow. Shared-link conference connections get their server from the registry as described above.
 
 ## Docker
 

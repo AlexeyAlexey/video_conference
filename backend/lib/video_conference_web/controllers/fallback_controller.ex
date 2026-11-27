@@ -15,6 +15,13 @@ defmodule VideoConferenceWeb.FallbackController do
     |> render(:"403")
   end
 
+  def call(conn, {:error, :service_unavailable}) do
+    conn
+    |> put_status(:service_unavailable)
+    |> put_view(json: VideoConferenceWeb.ErrorJSON)
+    |> render(:"503")
+  end
+
   def call(conn, {:error, "Invalid phone or password"}) do
     conn
     |> put_status(401)

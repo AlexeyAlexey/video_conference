@@ -748,30 +748,24 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
   ## Assigned stream servers
 
   @doc """
-  Returns the least-loaded stream server assigned to the application
-  per country, as a `%{country => %StreamServer{}}` map.
+  Returns the stream servers assigned to the application grouped by
+  `country`, as a `%{country => [%StreamServer{}]}` map of pools.
 
-  The query groups the application's `application_stream_servers`
-  assignments by `country` at the database level and selects the row
-  holding the minimum `load` per group — SQLite's bare-column rule
-  makes `GROUP BY` return the row the `min()` aggregate picked (among
-  rows tied on `load`, whichever row SQLite chose). `country_codes`
-  limits the result to those countries; `[]` groups servers of every
-  country, including servers without a `country`.
+  `country_codes` limits the result to those countries; `[]` groups
+  servers of every country, including servers without a `country`.
+  Server `load` does not participate — selection within a pool is the
+  caller's job (`ConnectionInfo` rendezvous-selects per key).
   """
   def stream_servers(
         application_id: application_id,
-        country_codes: country_codes,
-        min_loaded: true
+        country_codes: country_codes
       ) do
     StreamServer
     |> join(:inner, [s], j in ApplicationStreamServer, on: j.stream_server_id == s.id)
     |> where([_s, j], j.application_id == ^application_id)
     |> filter_stream_server_country(country_codes)
-    |> group_by([s], s.country)
-    |> select([s], %{country: s.country, min: min(s.load), server: s})
     |> Repo.all()
-    |> Map.new(&{&1.country, &1.server})
+    |> Enum.group_by(& &1.country)
   end
 
   defp filter_stream_server_country(query, codes) when codes in [nil, []], do: query
@@ -799,13 +793,14 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
   end
 
   @doc """
-  Resolves `country_codes` — a list of lowercase ISO alpha-2 codes —
-  to a list of connection info entries (`%{country_code:, url:,
-  cert_hash?:}`) for the least-loaded stream server assigned to the
-  application per country, one entry per requested code in request
-  order. Delegates to `ConnectionInfo.execute/1`.
+  Resolves `keys` — a list of `%{key, country_code}` entries — to a
+  list of connection info entries (`%{key:, country_code:, url:,
+  cert_hash?:}`), one per requested entry in request order. Each
+  entry's server is rendezvous-selected over the application's
+  assigned pool in that entry's country. Delegates to
+  `ConnectionInfo.execute/1`.
   """
-  def connection_info(application_id: application_id, country_codes: country_codes) do
-    ConnectionInfo.execute(application_id: application_id, country_codes: country_codes)
+  def connection_info(application_id: application_id, keys: keys) do
+    ConnectionInfo.execute(application_id: application_id, keys: keys)
   end
 end

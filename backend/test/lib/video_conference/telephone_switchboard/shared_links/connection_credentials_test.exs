@@ -1,0 +1,459 @@
+defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentialsTest do
+  use VideoConference.DataCase
+
+  import Plug.Conn
+  import VideoConference.AccountsFixtures
+  import VideoConference.TelephoneSwitchboard.SharedLinksFixtures
+  import VideoConference.StreamServiceFixtures
+
+  alias VideoConference.AdminPortal.StreamService
+  alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
+  alias VideoConference.TelephoneSwitchboard.SharedLinks
+
+  defp stub_remote(plug) do
+    Application.put_env(:video_conference, :stream_service_rest_api, plug: plug)
+
+    on_exit(fn ->
+      Application.delete_env(:video_conference, :stream_service_rest_api)
+    end)
+  end
+
+  # Registers a self stream service app with an enabled API key — the
+  # credential `provide_credentials` resolves for remote calls.
+  defp self_app_fixture do
+    app = app_fixture(%{"host" => "https://self.example.com"})
+    api_key_fixture(app, %{"api_key" => "aak_self_secret"})
+    {:ok, _} = StreamService.mark_app_self(app)
+    app
+  end
+
+  # Stubs the remote connection-info endpoint. `responder` receives the
+  # request's "keys" list and returns `{status, body}`.
+  defp stub_connection_info(responder) do
+    stub_remote(fn conn ->
+      {:ok, raw_body, conn} = read_body(conn)
+
+      send(
+        self(),
+        {:remote_request,
+         %{
+           method: conn.method,
+           request_path: conn.request_path,
+           x_api_key: get_req_header(conn, "x-api-key"),
+           body: Jason.decode!(raw_body)
+         }}
+      )
+
+      {status, body} = responder.(Jason.decode!(raw_body)["keys"])
+
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(status, body)
+    end)
+  end
+
+  # Answers one resolved entry per requested key — `url` names a
+  # per-key server so tests can assert per-type mapping.
+  defp connection_info_response(keys, cert_hash \\ "hash") do
+    {200,
+     Jason.encode!(
+       for key <- keys do
+         %{
+           "key" => key["key"],
+           "country_code" => key["country_code"],
+           "url" => "https://#{key["key"]}.stream.example.com",
+           "cert_hash" => cert_hash
+         }
+       end
+     )}
+  end
+
+  describe "connection_credentials/1" do
+    test "returns connection credentials for shared link without password" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      assert {:ok, result} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video", "audio"]
+               )
+
+      assert is_map(result)
+      assert result["switchboard_video_uri"]
+      assert result["switchboard_audio_uri"]
+
+      assert result["switchboard_video_server_cert_hash"]
+      assert result["switchboard_audio_server_cert_hash"]
+    end
+
+    test "returns connection credentials for shared link with password" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => true,
+        "password" => "secret123"
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      assert {:ok, result} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 password: "secret123",
+                 stream_types: ["video", "audio", "event"]
+               )
+
+      assert is_map(result)
+      assert result["switchboard_video_uri"]
+      assert result["switchboard_audio_uri"]
+      assert result["switchboard_event_uri"]
+
+      assert result["switchboard_video_server_cert_hash"]
+      assert result["switchboard_audio_server_cert_hash"]
+      assert result["switchboard_event_server_cert_hash"]
+    end
+
+    test "resolves one key per stream type pinned on the link_id" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      assert {:ok, _result} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video", "audio", "event"]
+               )
+
+      assert_received {:remote_request, request}
+      assert request.method == "POST"
+      assert request.request_path =~ "/stream-server-admin/api/application/connection-info"
+      assert request.x_api_key == ["aak_self_secret"]
+
+      assert request.body == %{
+               "keys" => [
+                 %{
+                   "key" => "#{shared_link.link_id}/video",
+                   "country_code" => "us"
+                 },
+                 %{
+                   "key" => "#{shared_link.link_id}/audio",
+                   "country_code" => "us"
+                 },
+                 %{
+                   "key" => "#{shared_link.link_id}/event",
+                   "country_code" => "us"
+                 }
+               ]
+             }
+    end
+
+    test "maps each stream type's uri and cert_hash to its key's resolved entry" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+
+      stub_connection_info(fn keys ->
+        {200,
+         Jason.encode!(
+           for key <- keys do
+             entry = %{
+               "key" => key["key"],
+               "country_code" => key["country_code"],
+               "url" => "https://#{key["key"]}.stream.example.com"
+             }
+
+             if key["key"] == "#{shared_link.link_id}/video" do
+               Map.put(entry, "cert_hash", "video-hash")
+             else
+               entry
+             end
+           end
+         )}
+      end)
+
+      assert {:ok, result} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video", "audio"]
+               )
+
+      assert result["switchboard_video_uri"] =~
+               "https://#{shared_link.link_id}/video.stream.example.com/video"
+
+      assert result["switchboard_audio_uri"] =~
+               "https://#{shared_link.link_id}/audio.stream.example.com/audio"
+
+      assert result["switchboard_video_server_cert_hash"] == "video-hash"
+      assert result["switchboard_audio_server_cert_hash"] == nil
+    end
+
+    test "switchboard_video_uri and switchboard_audio_uri params" do
+      phone = create_phone_account(unique_phone())
+
+      link_id = generate_shared_link_link_id()
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => link_id,
+        "phone_id" => phone.id,
+        "password_required" => true,
+        "password" => "secret123"
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      assert {:ok,
+              %{
+                "switchboard_video_uri" => switchboard_video_uri,
+                "switchboard_audio_uri" => switchboard_audio_uri,
+                "participant_id" => participant_id
+              }} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 password: "secret123",
+                 stream_types: ["video", "audio"]
+               )
+
+      assert is_integer(participant_id)
+
+      assert {:ok,
+              %{
+                "room_id" => video_room_id,
+                "participant_id" => ^participant_id,
+                "host" => "local",
+                "custom_params" => %{
+                  "connection_type" => "conference",
+                  "stream_type" => "video"
+                }
+              }} =
+               AuthTokenTestHelper.parse_and_decode_token_from_uri(switchboard_video_uri)
+
+      assert video_room_id == "conference/video/#{link_id}"
+
+      assert {:ok,
+              %{
+                "room_id" => audio_room_id,
+                "participant_id" => ^participant_id,
+                "host" => "local",
+                "custom_params" => %{
+                  "connection_type" => "conference",
+                  "stream_type" => "audio"
+                }
+              }} =
+               AuthTokenTestHelper.parse_and_decode_token_from_uri(switchboard_audio_uri)
+
+      assert audio_room_id == "conference/audio/#{link_id}"
+    end
+
+    test "returns {:error, detail} when the remote resolution answers 422" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+
+      stub_connection_info(fn _keys ->
+        {422, ~s|{"errors":{"detail":"No stream server available","country_codes":["us"]}}|}
+      end)
+
+      assert {:error, "No stream server available"} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video"]
+               )
+    end
+
+    test "returns {:error, :service_unavailable} when no self app is configured" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      assert {:error, :service_unavailable} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video"]
+               )
+    end
+
+    test "returns {:error, :service_unavailable} when the self app has no enabled key" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      app = app_fixture()
+      api_key_fixture(app, %{"enabled" => false})
+      {:ok, _} = StreamService.mark_app_self(app)
+
+      assert {:error, :service_unavailable} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video"]
+               )
+    end
+
+    test "returns {:error, :service_unavailable} on remote errors" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+
+      for status <- [400, 401, 500] do
+        stub_connection_info(fn _keys ->
+          {status, ~s|{"errors":{"detail":"boom"}}|}
+        end)
+
+        assert {:error, :service_unavailable} =
+                 SharedLinks.connection_credentials(
+                   link_id: shared_link.link_id,
+                   stream_types: ["video"]
+                 )
+      end
+    end
+
+    test "returns {:error, :service_unavailable} on transport failures" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      # No plug stub — the request goes through the real adapter to an
+      # unroutable port and fails at transport level.
+      app = app_fixture(%{"host" => "http://127.0.0.1:1"})
+      api_key_fixture(app)
+      {:ok, _} = StreamService.mark_app_self(app)
+
+      assert {:error, :service_unavailable} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video"]
+               )
+    end
+
+    test "returns error for non-existent shared link" do
+      result =
+        SharedLinks.connection_credentials(link_id: "nonexistent", stream_types: ["video"])
+
+      assert result == {:error, :not_found}
+    end
+
+    test "returns error for invalid password" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => true,
+        "password" => "secret123"
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      result =
+        SharedLinks.connection_credentials(
+          link_id: shared_link.link_id,
+          password: "wrongpassword",
+          stream_types: ["video"]
+        )
+
+      assert result == {:error, "invalid password"}
+    end
+
+    test "returns error when password required but not provided" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => true,
+        "password" => "secret123"
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      result =
+        SharedLinks.connection_credentials(
+          link_id: shared_link.link_id,
+          stream_types: ["video"]
+        )
+
+      assert result == {:error, "requires password"}
+    end
+  end
+end

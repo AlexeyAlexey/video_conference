@@ -83,12 +83,11 @@ only when the selected server has one stored.
 
 ### Requirement: Keys request validation
 
-The request body SHALL be a JSON object with a `keys` list of 1 to 16
+The request body SHALL be a JSON object with a `keys` list of 1 to 4
 entries. Each entry SHALL carry a non-empty string `key` and a
 `country_code` ISO 3166-1 alpha-2 code matched case-insensitively and
-normalized to the stored lowercase `country` format. `key` values SHALL
-be unique within the request. Requests violating these rules SHALL be
-rejected with 400.
+normalized to the stored lowercase `country` format. Requests
+violating these rules SHALL be rejected with 400.
 
 #### Scenario: Missing keys
 
@@ -98,8 +97,9 @@ rejected with 400.
 
 #### Scenario: Duplicate key
 
-- **WHEN** two entries carry the same `key` value
-- **THEN** the response is 400
+- **WHEN** two entries carry the same `key` value with different
+  `country_code`s
+- **THEN** each entry resolves against its own country's pool
 
 #### Scenario: Missing or malformed fields
 

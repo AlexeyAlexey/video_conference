@@ -16,14 +16,16 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
   end
 
   describe "for/1 with conference connection" do
-    test "returns video credentials" do
+    test "returns video credentials built from the resolved url and cert_hash" do
       assert {:ok, credentials} =
                ConnectionCredentials.for(
                  connection_type: "conference",
                  stream_type: "video",
                  conference_id: 123,
                  participant_id: 42,
-                 host: "local"
+                 host: "local",
+                 uri: "https://resolved.example.com:4433",
+                 cert_hash: "abc123"
                )
 
       assert %{
@@ -31,46 +33,68 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
                "switchboard_video_server_cert_hash" => cert_hash
              } = credentials
 
-      assert cert_hash == stream_server_cert_hash()
-      assert_stream_uri(uri, "video")
+      assert cert_hash == "abc123"
+      assert_resolved_stream_uri(uri, "video", "https://resolved.example.com:4433")
     end
 
-    test "returns audio credentials" do
+    test "returns audio credentials built from the resolved url" do
       assert {:ok, credentials} =
                ConnectionCredentials.for(
                  connection_type: "conference",
                  stream_type: "audio",
                  conference_id: 123,
                  participant_id: 42,
-                 host: "local"
+                 host: "local",
+                 uri: "https://resolved.example.com:4433",
+                 cert_hash: "abc123"
                )
 
       assert %{
                "switchboard_audio_uri" => uri,
-               "switchboard_audio_server_cert_hash" => cert_hash
+               "switchboard_audio_server_cert_hash" => "abc123"
              } = credentials
 
-      assert cert_hash == stream_server_cert_hash()
-      assert_stream_uri(uri, "audio")
+      assert_resolved_stream_uri(uri, "audio", "https://resolved.example.com:4433")
     end
 
-    test "returns event credentials" do
+    test "returns event credentials built from the resolved url" do
       assert {:ok, credentials} =
                ConnectionCredentials.for(
                  connection_type: "conference",
                  stream_type: "event",
                  conference_id: 123,
                  participant_id: 42,
-                 host: "local"
+                 host: "local",
+                 uri: "https://resolved.example.com:4433",
+                 cert_hash: "abc123"
                )
 
       assert %{
                "switchboard_event_uri" => uri,
-               "switchboard_event_server_cert_hash" => cert_hash
+               "switchboard_event_server_cert_hash" => "abc123"
              } = credentials
 
-      assert cert_hash == stream_server_cert_hash()
-      assert_stream_uri(uri, "event")
+      assert_resolved_stream_uri(uri, "event", "https://resolved.example.com:4433")
+    end
+
+    test "emits a nil cert_hash when the resolved entry has none" do
+      assert {:ok, credentials} =
+               ConnectionCredentials.for(
+                 connection_type: "conference",
+                 stream_type: "video",
+                 conference_id: 123,
+                 participant_id: 42,
+                 host: "local",
+                 uri: "https://resolved.example.com:4433",
+                 cert_hash: nil
+               )
+
+      assert %{
+               "switchboard_video_uri" => uri,
+               "switchboard_video_server_cert_hash" => nil
+             } = credentials
+
+      assert_resolved_stream_uri(uri, "video", "https://resolved.example.com:4433")
     end
 
     test "embeds connection params in the auth token" do
@@ -83,7 +107,9 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
                  stream_type: "video",
                  conference_id: conference_id,
                  participant_id: participant_id,
-                 host: "local"
+                 host: "local",
+                 uri: "https://resolved.example.com:4433",
+                 cert_hash: nil
                )
 
       assert {:ok,
@@ -108,7 +134,9 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
                  stream_type: "smoke_signals",
                  conference_id: 12345,
                  participant_id: 123,
-                 host: "local"
+                 host: "local",
+                 uri: "https://resolved.example.com:4433",
+                 cert_hash: nil
                )
     end
 
@@ -119,7 +147,9 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
           stream_type: "video",
           conference_id: "conf-123",
           participant_id: 42,
-          host: nil
+          host: nil,
+          uri: "https://resolved.example.com:4433",
+          cert_hash: nil
         )
       end
     end
@@ -242,6 +272,17 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
     assert host == Keyword.get(config, :host)
     assert port == Keyword.get(config, :port)
     assert path == "/#{stream_type}"
+  end
+
+  defp assert_resolved_stream_uri(uri, stream_type, resolved_url) do
+    base = URI.parse(resolved_url)
+    parsed = URI.parse(uri)
+
+    assert parsed.scheme == base.scheme
+    assert parsed.host == base.host
+    assert parsed.port == base.port
+    assert parsed.path == "/#{stream_type}"
+    assert parsed.query =~ "auth_token="
   end
 
   defp stream_server_cert_hash do
