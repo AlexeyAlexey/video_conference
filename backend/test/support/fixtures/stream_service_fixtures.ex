@@ -30,14 +30,13 @@ defmodule VideoConference.StreamServiceFixtures do
   end
 
   @doc """
-  Marks an app soft-deleted by writing `deleted_at` directly — apps
-  cannot be deleted through the context, but `deleted_at` rows can
-  still exist from before removal was dropped.
+  Creates an enabled app — required for remote-credential resolution
+  (`publish_signing_key`, `set_signing_key_id`, remote enable/disable/
+  remove, and `self_credential`), which refuses disabled apps.
   """
-  def soft_delete_app(%StreamServiceApp{} = app) do
+  def enabled_app_fixture(attrs \\ %{}) do
+    {:ok, %StreamServiceApp{} = app} = app_fixture(attrs) |> StreamService.enable_app()
     app
-    |> Ecto.Changeset.change(deleted_at: DateTime.utc_now())
-    |> Repo.update!()
   end
 
   def unique_api_key_name, do: "key#{System.unique_integer([:positive])}"

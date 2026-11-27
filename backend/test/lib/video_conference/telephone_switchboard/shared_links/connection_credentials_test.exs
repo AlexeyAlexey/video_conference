@@ -21,7 +21,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
   # Registers a self stream service app with an enabled API key — the
   # credential `provide_credentials` resolves for remote calls.
   defp self_app_fixture do
-    app = app_fixture(%{"host" => "https://self.example.com"})
+    app = enabled_app_fixture(%{"host" => "https://self.example.com"})
     api_key_fixture(app, %{"api_key" => "aak_self_secret"})
     {:ok, _} = StreamService.mark_app_self(app)
     app
@@ -341,7 +341,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       shared_link = create_shared_link(attrs)
 
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app, %{"enabled" => false})
       {:ok, _} = StreamService.mark_app_self(app)
 
@@ -393,7 +393,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       # No plug stub — the request goes through the real adapter to an
       # unroutable port and fails at transport level.
-      app = app_fixture(%{"host" => "http://127.0.0.1:1"})
+      app = enabled_app_fixture(%{"host" => "http://127.0.0.1:1"})
       api_key_fixture(app)
       {:ok, _} = StreamService.mark_app_self(app)
 

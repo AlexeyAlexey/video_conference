@@ -40,14 +40,18 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
   end
 
   describe "list_apps/1" do
-    test "returns all non-deleted apps ordered by name" do
-      app_fixture(%{"name" => "zzz"})
-      app_fixture(%{"name" => "aaa"})
-      app_fixture(%{"name" => "deleted"}) |> soft_delete_app()
+    test "returns all apps including disabled ones, ordered by name" do
+      app_fixture(%{"name" => "zzz"}) |> StreamService.enable_app()
+      app_fixture(%{"name" => "aaa"}) |> StreamService.enable_app()
+      app_fixture(%{"name" => "mmm"})
 
       apps = StreamService.list_apps()
 
-      assert [%StreamServiceApp{name: "aaa"}, %StreamServiceApp{name: "zzz"}] = apps
+      assert [
+               %StreamServiceApp{name: "aaa"},
+               %StreamServiceApp{name: "mmm"},
+               %StreamServiceApp{name: "zzz"}
+             ] = apps
     end
 
     test "filters by search substring" do
@@ -71,10 +75,11 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert_raise Ecto.NoResultsError, fn -> StreamService.get_app!(Ecto.UUID.generate()) end
     end
 
-    test "raises for a deleted app" do
-      app = app_fixture() |> soft_delete_app()
+    test "returns a disabled app" do
+      app = app_fixture()
 
-      assert_raise Ecto.NoResultsError, fn -> StreamService.get_app!(app.id) end
+      assert %StreamServiceApp{id: id, enabled: false} = StreamService.get_app!(app.id)
+      assert id == app.id
     end
   end
 
@@ -93,7 +98,6 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert app.name == "prod"
       assert app.host == "https://stream.example.com"
       assert app.lock_version == 1
-      assert app.deleted_at == nil
     end
 
     test "requires id, name, and host" do
@@ -161,15 +165,17 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert %{id: ["has already been taken"]} = errors_on(changeset)
     end
 
-    test "reuses a deleted app's name" do
-      app_fixture(%{"name" => "recycled"}) |> soft_delete_app()
+    test "rejects a name taken by a disabled app" do
+      app_fixture(%{"name" => "recycled"})
 
-      assert {:ok, %StreamServiceApp{name: "recycled"}} =
+      assert {:error, changeset} =
                StreamService.create_app(%{
                  "id" => Ecto.UUID.generate(),
                  "name" => "recycled",
                  "host" => "https://stream.example.com"
                })
+
+      assert %{name: ["has already been taken"]} = errors_on(changeset)
     end
   end
 
@@ -437,6 +443,29 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
   end
 
+  describe "has_enabled_api_key?/1" do
+    test "returns true for an enabled app holding an enabled key" do
+      app = enabled_app_fixture()
+      api_key_fixture(app)
+
+      assert StreamService.has_enabled_api_key?(app.id) == true
+    end
+
+    test "returns false when the app is disabled" do
+      app = app_fixture()
+      api_key_fixture(app)
+
+      assert StreamService.has_enabled_api_key?(app.id) == false
+    end
+
+    test "returns false when the key is disabled" do
+      app = enabled_app_fixture()
+      api_key_fixture(app, %{"enabled" => false})
+
+      assert StreamService.has_enabled_api_key?(app.id) == false
+    end
+  end
+
   describe "signing keys" do
     test "create_signing_key/1 stores the private key encrypted" do
       app = app_fixture()
@@ -515,7 +544,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "create_signing_key/1 with a key_id checks the remote record first" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key_id = Ecto.UUID.generate()
       public_pem = "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----"
@@ -550,7 +579,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "create_signing_key/1 with a key_id aborts when remote values mismatch" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       public_pem = "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----"
 
@@ -581,7 +610,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "create_signing_key/1 with a key_id aborts when the remote record is missing" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
 
       stub_remote(fn conn -> echo_remote(conn, 404, ~s|{"errors":{"detail":"Not Found"}}|) end)
@@ -600,7 +629,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "create_signing_key/1 rejects a key_id already taken in the app" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       taken = signing_key_fixture(app)
       public_pem = "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----"
@@ -681,7 +710,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "list_signing_keys/1 returns only the app's live keys" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       other_app = app_fixture()
       key = signing_key_fixture(app, %{"name" => "mine"})
       _other = signing_key_fixture(other_app)
@@ -697,7 +726,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "get_signing_key!/1 raises for a deleted key" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app)
 
@@ -776,7 +805,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "enable_signing_key/1 enables a key with key_id" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => false})
 
@@ -798,7 +827,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "disable_signing_key/1 disables a key" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => true})
 
@@ -809,7 +838,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "delete_signing_key/1 soft-deletes and wipes the private key" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app)
 
@@ -868,7 +897,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "generate_signing_key/1 with a key_id checks the remote record first" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
 
       stub_remote(fn conn ->
@@ -921,7 +950,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
 
   describe "publish_signing_key/2" do
     test "publishes the public key and stores the returned key_id" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app, %{"api_key" => "aak_publish_secret"})
 
       key =
@@ -959,7 +988,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "carries no private key material in the request" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
 
       key =
@@ -982,7 +1011,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "a retry re-sends external_id so the remote returns the same key_id" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
       remote_key_id = Ecto.UUID.generate()
@@ -1027,8 +1056,21 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       refute_received {:remote_request, _request}
     end
 
-    test "returns the remote error and leaves key_id unset" do
+    test "fails on a disabled app and leaves the key untouched" do
       app = app_fixture()
+      api_key_fixture(app)
+      key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
+
+      stub_remote(&echo_remote/1)
+
+      assert {:error, :no_enabled_api_key} = StreamService.publish_signing_key(app, key)
+
+      assert StreamService.get_signing_key!(key.id).key_id == nil
+      refute_received {:remote_request, _request}
+    end
+
+    test "returns the remote error and leaves key_id unset" do
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
 
@@ -1041,7 +1083,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
 
   describe "remote-synchronized enable/disable" do
     test "enabling a published key calls remote enable first" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app, %{"api_key" => "aak_toggle_secret"})
       key = signing_key_fixture(app, %{"enabled" => false})
 
@@ -1062,7 +1104,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "disabling a published key calls remote disable first" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => true})
 
@@ -1081,7 +1123,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "remote failure leaves enabled and key_id untouched" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => false})
 
@@ -1095,7 +1137,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "a remote 404 leaves enabled and key_id untouched" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => false})
 
@@ -1126,7 +1168,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
 
   describe "remote-synchronized removal" do
     test "removes the remote public key before the local soft-delete" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app, %{"api_key" => "aak_remove_secret"})
       key = signing_key_fixture(app)
 
@@ -1152,7 +1194,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "a remote 404 still deletes locally" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app)
 
@@ -1163,7 +1205,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "a remote failure aborts the delete and keeps the key" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app)
 
@@ -1236,7 +1278,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "a mismatched remote public key aborts" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
       new_key_id = Ecto.UUID.generate()
@@ -1260,7 +1302,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "a mismatched remote algorithm aborts" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
       new_key_id = Ecto.UUID.generate()
@@ -1289,7 +1331,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "a mismatched remote enabled flag aborts" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
       new_key_id = Ecto.UUID.generate()
@@ -1328,7 +1370,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "setting a key_id on an unpublished key stores it when the remote record matches" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
       new_key_id = Ecto.UUID.generate()
@@ -1363,7 +1405,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     end
 
     test "an unknown key_id on an unpublished key aborts and leaves it unpublished" do
-      app = app_fixture()
+      app = enabled_app_fixture()
       api_key_fixture(app)
       key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
       new_key_id = Ecto.UUID.generate()
@@ -1429,18 +1471,17 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert {:ok, %StreamServiceApp{self: true}} = StreamService.mark_app_self(other)
     end
 
-    test "a soft-deleted self app frees the flag" do
+    test "a disabled self app still holds the flag" do
       app = app_fixture()
       other = app_fixture()
 
-      assert {:ok, marked} = StreamService.mark_app_self(app)
+      assert {:ok, %StreamServiceApp{self: true, enabled: false}} =
+               StreamService.mark_app_self(app)
 
-      assert %StreamServiceApp{self: true, deleted_at: deleted_at} =
-               soft_delete_app(marked)
+      assert {:error, changeset} = StreamService.mark_app_self(other)
 
-      assert deleted_at != nil
-
-      assert {:ok, %StreamServiceApp{self: true}} = StreamService.mark_app_self(other)
+      assert %{self: ["only one app can be marked as self"]} = errors_on(changeset)
+      assert StreamService.get_app!(other.id).self == false
     end
 
     test "mark_app_self/1 fails with a lock_version error on a stale copy" do
@@ -1456,7 +1497,8 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     test "returns the self app's host and decrypted enabled key secret" do
       app = app_fixture(%{"host" => "https://self.example.com"})
       _key = api_key_fixture(app, %{"api_key" => "aak_self_secret"})
-      assert {:ok, _} = StreamService.mark_app_self(app)
+      assert {:ok, app} = StreamService.mark_app_self(app)
+      assert {:ok, _} = StreamService.enable_app(app)
 
       assert {:ok, "https://self.example.com", "aak_self_secret"} =
                StreamService.self_credential()
@@ -1469,11 +1511,10 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert {:error, :no_self_app} = StreamService.self_credential()
     end
 
-    test "returns {:error, :no_self_app} when only a deleted app is self" do
+    test "returns {:error, :no_self_app} when the self app is disabled" do
       app = app_fixture()
       api_key_fixture(app)
-      assert {:ok, marked} = StreamService.mark_app_self(app)
-      soft_delete_app(marked)
+      assert {:ok, _marked} = StreamService.mark_app_self(app)
 
       assert {:error, :no_self_app} = StreamService.self_credential()
     end
@@ -1481,7 +1522,8 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
     test "returns {:error, :no_enabled_api_key} when the self app has no enabled key" do
       app = app_fixture()
       _disabled = api_key_fixture(app, %{"enabled" => false})
-      assert {:ok, _} = StreamService.mark_app_self(app)
+      assert {:ok, app} = StreamService.mark_app_self(app)
+      assert {:ok, _} = StreamService.enable_app(app)
 
       assert {:error, :no_enabled_api_key} = StreamService.self_credential()
     end

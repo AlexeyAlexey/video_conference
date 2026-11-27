@@ -82,7 +82,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
        %{conn: conn} do
     app = app_fixture(%{"name" => "prod app"})
     other = app_fixture(%{"name" => "staging app"})
-    app_fixture(%{"name" => "old app"}) |> soft_delete_app()
+    app_fixture(%{"name" => "old app"})
 
     key = signing_key_fixture(app, %{"name" => "key-one"})
     other_key = signing_key_fixture(other)
@@ -98,7 +98,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
            )
 
     refute has_element?(lv, "#app-filter-option-none")
-    refute has_element?(lv, "#app-filter-dropdown button", "old app")
+    assert has_element?(lv, "#app-filter-dropdown button", "old app")
 
     lv
     |> element(~s|#app-filter-dropdown button[phx-value-id="#{app.id}"]|)
@@ -133,7 +133,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "adds a signing key by pasting a pair, storing only ciphertext", %{conn: conn} do
-    app = app_fixture(%{"name" => "prod app"})
+    app = enabled_app_fixture(%{"name" => "prod app"})
     api_key_fixture(app)
     key_id = Ecto.UUID.generate()
     public_pem = "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----"
@@ -188,7 +188,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "a pasted key with a key_id aborts on a remote mismatch", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     public_pem = "-----BEGIN PUBLIC KEY-----\npub\n-----END PUBLIC KEY-----"
 
@@ -314,7 +314,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "toggles a key's enabled flag", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app, %{"enabled" => true})
 
@@ -337,7 +337,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "a remote failure on toggle shows an error and keeps the flag", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app, %{"enabled" => true})
 
@@ -387,7 +387,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "edits a key_id through the modal", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
     new_key_id = Ecto.UUID.generate()
@@ -451,7 +451,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "delete asks for confirmation and confirm wipes the private key", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app, %{"name" => "prod key"})
 
@@ -486,7 +486,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "a remote 404 on remove still deletes the key locally", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app)
 
@@ -505,7 +505,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "a remote failure on remove keeps the key", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app)
 
@@ -554,7 +554,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "publishes a key via the actions menu", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app, %{"api_key" => "aak_publish_secret"})
     key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
     remote_key_id = Ecto.UUID.generate()
@@ -615,7 +615,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
 
   test "Publish is disabled with a tooltip when the app has no enabled API key",
        %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     _disabled = api_key_fixture(app, %{"enabled" => false})
     key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
 
@@ -630,8 +630,25 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
     assert has_element?(lv, "#publish-key-#{key.id}[disabled]")
   end
 
-  test "publish failure shows an error and leaves key_id unset", %{conn: conn} do
+  test "Publish is disabled with a tooltip when the app is disabled",
+       %{conn: conn} do
     app = app_fixture()
+    api_key_fixture(app)
+    key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
+
+    {:ok, lv, _html} =
+      live(conn, "/admin/stream-service/apps/signing-keys?app_id=#{app.id}")
+
+    assert has_element?(
+             lv,
+             ~s|#publish-key-wrapper-#{key.id}[title="No enabled API key"]|
+           )
+
+    assert has_element?(lv, "#publish-key-#{key.id}[disabled]")
+  end
+
+  test "publish failure shows an error and leaves key_id unset", %{conn: conn} do
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app, %{"key_id" => nil, "enabled" => false})
 
@@ -666,7 +683,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "setting an unknown key_id on an unpublished key surfaces the error", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
     new_key_id = Ecto.UUID.generate()
@@ -714,7 +731,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   test "setting a key_id on an unpublished key fetches the remote record", %{
     conn: conn
   } do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
     new_key_id = Ecto.UUID.generate()
@@ -754,7 +771,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   end
 
   test "a mismatched remote record surfaces an error comparing both values", %{conn: conn} do
-    app = app_fixture()
+    app = enabled_app_fixture()
     api_key_fixture(app)
     key = signing_key_fixture(app, %{"enabled" => false, "key_id" => nil})
     new_key_id = Ecto.UUID.generate()

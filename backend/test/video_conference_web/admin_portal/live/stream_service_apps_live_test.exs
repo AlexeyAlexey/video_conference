@@ -28,17 +28,17 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceAppsLiveTest do
            )
   end
 
-  test "lists all non-deleted apps", %{conn: conn} do
-    app = app_fixture(%{"name" => "prod", "host" => "https://prod.example.com"})
-    other = app_fixture(%{"name" => "staging"})
-    deleted = app_fixture(%{"name" => "old"}) |> soft_delete_app()
+  test "lists all apps including disabled ones", %{conn: conn} do
+    app = enabled_app_fixture(%{"name" => "prod", "host" => "https://prod.example.com"})
+    other = enabled_app_fixture(%{"name" => "staging"})
+    disabled = app_fixture(%{"name" => "old"})
 
     {:ok, lv, html} = live(conn, "/admin/stream-service/apps")
 
     assert html =~ "https://prod.example.com"
     assert has_element?(lv, "#app-row-#{app.id}")
     assert has_element?(lv, "#app-row-#{other.id}")
-    refute has_element?(lv, "#app-row-#{deleted.id}")
+    assert has_element?(lv, "#app-row-#{disabled.id}")
   end
 
   test "adds an app through the modal", %{conn: conn} do

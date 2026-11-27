@@ -44,7 +44,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceApiKeysLiveTest do
        %{conn: conn} do
     app = app_fixture(%{"name" => "prod app"})
     other = app_fixture(%{"name" => "staging app"})
-    app_fixture(%{"name" => "old app"}) |> soft_delete_app()
+    app_fixture(%{"name" => "old app"})
 
     key = api_key_fixture(app, %{"name" => "key-one"})
     other_key = api_key_fixture(other)
@@ -60,7 +60,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceApiKeysLiveTest do
            )
 
     refute has_element?(lv, "#app-filter-option-none")
-    refute has_element?(lv, "#app-filter-dropdown button", "old app")
+    assert has_element?(lv, "#app-filter-dropdown button", "old app")
 
     lv
     |> element(~s|#app-filter-dropdown button[phx-value-id="#{app.id}"]|)

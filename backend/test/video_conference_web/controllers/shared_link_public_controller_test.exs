@@ -31,7 +31,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
   # Registers a self stream service app with an enabled API key — the
   # credential conference credential resolution calls the remote with.
   defp self_app_fixture do
-    app = app_fixture(%{"host" => "https://self.example.com"})
+    app = enabled_app_fixture(%{"host" => "https://self.example.com"})
     api_key_fixture(app, %{"api_key" => "aak_self_secret"})
     {:ok, _} = StreamService.mark_app_self(app)
     app

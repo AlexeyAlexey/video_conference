@@ -26,7 +26,8 @@ defmodule VideoConference.AdminPortal.StreamService do
   ## Apps
 
   @doc """
-  Returns all non-deleted stream service apps, ordered by name.
+  Returns all stream service apps — including disabled ones — ordered
+  by name.
 
   Options:
 
@@ -36,7 +37,6 @@ defmodule VideoConference.AdminPortal.StreamService do
   """
   def list_apps(opts \\ []) do
     StreamServiceApp
-    |> not_deleted()
     |> filter_by_search(Keyword.get(opts, :search))
     |> order_by([a], asc: a.name)
     |> Repo.all()
@@ -50,12 +50,12 @@ defmodule VideoConference.AdminPortal.StreamService do
   end
 
   @doc """
-  Gets a single non-deleted stream service app.
+  Gets a single stream service app — a disabled app is still returned.
 
-  Raises `Ecto.NoResultsError` if the app does not exist or is deleted.
+  Raises `Ecto.NoResultsError` if the app does not exist.
   """
   def get_app!(id) do
-    Repo.one!(from a in StreamServiceApp, where: a.id == ^id and is_nil(a.deleted_at))
+    Repo.one!(from a in StreamServiceApp, where: a.id == ^id)
   end
 
   @doc """
@@ -98,8 +98,8 @@ defmodule VideoConference.AdminPortal.StreamService do
 
   @doc """
   Marks a stream service app as `self` — the record representing this
-  deployment. Fails on the `self` field when another non-deleted app
-  already carries the flag.
+  deployment. Fails on the `self` field when another app already
+  carries the flag.
 
   Accepts an app id or a loaded `%StreamServiceApp{}` — see
   `rename_app/2`.
@@ -258,14 +258,16 @@ defmodule VideoConference.AdminPortal.StreamService do
 
   @doc """
   Returns whether the app has a live enabled API key — the credential
-  used for remote stream service calls on the app's behalf.
+  used for remote stream service calls on the app's behalf. A disabled
+  app reports false even when it holds an enabled key.
   """
   def has_enabled_api_key?(stream_service_app_id) do
     Repo.exists?(
       from k in StreamServiceAppApiKey,
+        join: a in assoc(k, :stream_service_app),
         where:
           k.stream_service_app_id == ^stream_service_app_id and is_nil(k.deleted_at) and
-            k.enabled == true
+            k.enabled == true and a.enabled == true
     )
   end
 
@@ -273,7 +275,7 @@ defmodule VideoConference.AdminPortal.StreamService do
   Returns the `self` app's remote credential — `{:ok, host,
   decrypted_secret}` of the app marked `self` and its enabled API key,
   for remote stream service calls made on this deployment's own
-  behalf. Returns `{:error, :no_self_app}` when no non-deleted app is
+  behalf. Returns `{:error, :no_self_app}` when no enabled app is
   marked `self`, and `{:error, :no_enabled_api_key}` when it has no
   enabled key or its stored secret fails to decrypt.
   """
@@ -281,11 +283,11 @@ defmodule VideoConference.AdminPortal.StreamService do
     enabled_api_key_secret(nil, self_app: true)
   end
 
-  # Resolves the app's remote credential — the live app's remote
+  # Resolves the app's remote credential — the enabled app's remote
   # `host` plus the decrypted secret of its enabled API key (at most
   # one exists per the enabled uniqueness constraint). Returns
-  # `{:error, :no_enabled_api_key}` when the app has no enabled key or
-  # its stored ciphertext fails to decrypt.
+  # `{:error, :no_enabled_api_key}` when the app is disabled, has no
+  # enabled key, or its stored ciphertext fails to decrypt.
   defp enabled_api_key_secret(app_id) do
     credential =
       Repo.one(
@@ -293,7 +295,7 @@ defmodule VideoConference.AdminPortal.StreamService do
           join: a in assoc(k, :stream_service_app),
           where:
             k.stream_service_app_id == ^app_id and is_nil(k.deleted_at) and
-              is_nil(a.deleted_at) and k.enabled == true,
+              a.enabled == true and k.enabled == true,
           select: {a.host, k}
       )
 
@@ -304,15 +306,15 @@ defmodule VideoConference.AdminPortal.StreamService do
   end
 
   # Single-query variant for the `self` app: the app drives the query
-  # and its enabled key is left-joined, so a missing self app
-  # (`:no_self_app`) stays distinguishable from a self app without an
-  # enabled key (`:no_enabled_api_key`).
+  # and its enabled key is left-joined, so a missing or disabled self
+  # app (`:no_self_app`) stays distinguishable from a self app without
+  # an enabled key (`:no_enabled_api_key`).
   defp enabled_api_key_secret(_app_id, self_app: true) do
     Repo.one(
       from a in StreamServiceApp,
         left_join: k in assoc(a, :api_keys),
         on: is_nil(k.deleted_at) and k.enabled == true,
-        where: a.self == true and is_nil(a.deleted_at),
+        where: a.self == true and a.enabled == true,
         select: {a.host, k}
     )
     |> case do
@@ -697,6 +699,4 @@ defmodule VideoConference.AdminPortal.StreamService do
 
   defp fetch_signing_key(%StreamServiceSigningKey{} = key), do: key
   defp fetch_signing_key(id), do: get_signing_key!(id)
-
-  defp not_deleted(query), do: from(r in query, where: is_nil(r.deleted_at))
 end
