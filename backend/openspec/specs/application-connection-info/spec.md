@@ -2,17 +2,19 @@
 
 ## Purpose
 
-Lets an application resolve requested country codes to the connection
-info of an assigned stream server, chosen by current load, through the
-stream server admin portal API.
+Lets an application resolve `{key, country_code}` pairs to the
+connection info of an assigned stream server, chosen deterministically
+per key, through the stream server admin portal API.
 
 ## Requirements
 
 ### Requirement: Connection info endpoint accepts application credentials only
 
-The connection info endpoint SHALL accept only `aak_` credentials. A
-request authenticated with an `ssak_` credential SHALL be rejected with
-401, even when the credential itself is valid and enabled.
+The connection info endpoint SHALL be served at
+`POST /stream-server-admin/api/application/connection-info` and accept
+only `aak_` credentials. A request authenticated with an `ssak_`
+credential SHALL be rejected with 401, even when the credential itself
+is valid and enabled.
 
 #### Scenario: Stream server credential rejected
 
@@ -36,71 +38,17 @@ endpoint runs — indistinguishable from an invalid credential.
 - **WHEN** an enabled `aak_` credential belongs to a disabled application
 - **THEN** the request is rejected with 401
 
-### Requirement: Country codes parameter validation
-
-The `country_codes` parameter SHALL be a list of 1 to 4 distinct
-ISO 3166-1 alpha-2 codes, matched case-insensitively and normalized
-to the stored lowercase `country` format; duplicates are allowed and
-collapse only for the distinct-count check. Requests violating these
-rules SHALL be rejected with 400.
-
-#### Scenario: Missing country_codes parameter
-
-- **WHEN** a request carries no `country_codes` parameter or a value
-  that is not a list
-- **THEN** the response is 400
-
-#### Scenario: Too many distinct codes
-
-- **WHEN** a request carries more than 4 distinct `country_codes`
-- **THEN** the response is 400
-
-#### Scenario: Empty country_codes list
-
-- **WHEN** a request carries an empty `country_codes` list
-- **THEN** the response is 400
-
-#### Scenario: Malformed country code
-
-- **WHEN** an entry's value is not an alpha-2 code, for example
-  `"any"`, `"usa"`, or `"d1"`
-- **THEN** the response is 400
-
-#### Scenario: Case-insensitive code
-
-- **WHEN** an entry's value is `"US"` or `"De"`
-- **THEN** it is accepted and resolved as the normalized `"us"` /
-  `"de"` code
-
-### Requirement: Least-loaded server selection by country
-
-For each requested `country_code`, the endpoint SHALL select the
-stream server assigned to the authenticated application whose `country`
-equals the code and whose `load` is lowest; when several servers tie
-on the lowest load, any of them may be returned. Each requested code
-produces one response entry, so repeated codes resolve identically.
-
-#### Scenario: Least loaded chosen
-
-- **WHEN** two assigned servers match a requested country with loads 40
-  and 10
-- **THEN** the server with load 10 is returned for that country
-
-#### Scenario: Duplicate codes preserved
-
-- **WHEN** the `country_codes` list contains `"us"` twice
-- **THEN** the response contains two identical `"us"` entries
-
 ### Requirement: Unsatisfiable country fails the request
 
-When no assigned stream server matches a requested `country_code`, the
+When no assigned stream server matches an entry's `country_code`, the
 endpoint SHALL reject the whole request with 422 and an error body
-naming the country codes that could not be satisfied.
+naming the country codes that could not be satisfied — no partial
+results are returned.
 
 #### Scenario: No server for a country
 
 - **WHEN** an assigned server exists for `"us"` but none for `"de"` and
-  a request asks for both codes
+  the `keys` list contains entries for both codes
 - **THEN** the response is 422 and the error body names `"de"`
 
 #### Scenario: No assigned servers at all
@@ -110,20 +58,94 @@ naming the country codes that could not be satisfied.
 
 ### Requirement: Connection info response
 
-On success the endpoint SHALL respond 200 with a JSON array carrying
-one entry per requested `country_code`, in request order and
-preserving duplicates. Each entry SHALL contain the normalized
-(lowercase) `country_code`, `url` formed as `"https://" <> host`, and
-`cert_hash` only when the selected server has one stored.
+On success the endpoint SHALL respond 200 with a JSON array carrying one
+entry per requested `keys` element, in request order. Each entry SHALL
+echo the request's `key` and contain the normalized (lowercase)
+`country_code`, `url` formed as `"https://" <> host`, and `cert_hash`
+only when the selected server has one stored.
 
 #### Scenario: Successful resolution
 
 - **WHEN** every requested `country_code` resolves to an assigned server
-- **THEN** the response is 200 with an array whose entries carry
+- **THEN** the response is 200 with an array whose entries carry `key`,
   `country_code`, `url`, and `cert_hash` when present
 
 #### Scenario: Server without a certificate hash
 
 - **WHEN** the selected server has no `cert_hash` stored
-- **THEN** that entry contains `country_code` and `url`, and no
+- **THEN** that entry contains `key`, `country_code`, and `url`, and no
   `cert_hash` key
+
+### Requirement: Keys request validation
+
+The request body SHALL be a JSON object with a `keys` list of 1 to 4
+entries. Each entry SHALL carry a non-empty string `key` and a
+`country_code` ISO 3166-1 alpha-2 code matched case-insensitively and
+normalized to the stored lowercase `country` format. Requests
+violating these rules SHALL be rejected with 400.
+
+#### Scenario: Missing keys
+
+- **WHEN** the body has no `keys` list, an empty one, or a value that is
+  not a list
+- **THEN** the response is 400
+
+#### Scenario: Duplicate key
+
+- **WHEN** two entries carry the same `key` value with different
+  `country_code`s
+- **THEN** each entry resolves against its own country's pool
+
+#### Scenario: Missing or malformed fields
+
+- **WHEN** an entry lacks `key` or `country_code`, `key` is empty, or
+  `country_code` is not an alpha-2 code
+- **THEN** the response is 400
+
+#### Scenario: Case-insensitive country
+
+- **WHEN** an entry's `country_code` is `"US"` or `"De"`
+- **THEN** it is accepted and resolved as the normalized `"us"` / `"de"`
+  code
+
+### Requirement: Same key and country converge on one server
+
+Every request carrying the same `key` and `country_code` under the same
+application SHALL resolve to the same stream server while the assigned
+pool is unchanged — all participants sharing a key and country connect
+to the same server. The same `key` requested with a different
+`country_code` MAY resolve to a different server.
+
+#### Scenario: Shared key and country pin participants together
+
+- **WHEN** multiple requests carry the same `key` and `country_code`
+  under the same application
+- **THEN** every request resolves to the same stream server
+
+#### Scenario: Different country resolves from its own pool
+
+- **WHEN** the same `key` is requested with a different `country_code`
+- **THEN** it resolves from that country's assigned pool — which may be
+  a different server
+
+### Requirement: Deterministic selection per key
+
+For each entry the endpoint SHALL select one server from those assigned
+to the application in that entry's requested country by hashing `key`
+together with each server's identity and choosing the highest-ranked
+server (rendezvous selection), ignoring `load`. Resolution is
+stateless — the same `(application_id, key)` and assigned pool SHALL
+always produce the same server.
+
+#### Scenario: Pool change remaps only the affected keys
+
+- **WHEN** a server leaves the assigned pool and `key`s that hashed to
+  it are requested again
+- **THEN** they deterministically resolve to the same replacement
+  server, while keys mapped to remaining servers are unchanged
+
+#### Scenario: Different keys can resolve differently
+
+- **WHEN** entries carry different `key` values for the same country
+  whose assigned pool has more than one server
+- **THEN** different keys may resolve to different servers
