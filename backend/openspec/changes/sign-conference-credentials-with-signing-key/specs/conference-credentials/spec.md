@@ -6,16 +6,17 @@
 
 Each `auth_token` in conference credentials SHALL be a JWT signed with
 the self stream service app's first enabled published signing key
-(`key_id` present, ordered by `inserted_at`): the key's `key_id` SHALL
-travel in the JWT `kid` header and the key's `algorithm` SHALL be the
-JWT `alg`.
+(`key_id` present, ordered by `inserted_at`): the JWT `kid` header SHALL
+be `<application_id>/<key_id>` — the self app's `id` followed by the
+signing key's `key_id` — and the key's `algorithm` SHALL be the JWT
+`alg`.
 
-#### Scenario: Kid header identifies the signing key
+#### Scenario: Kid header identifies the app and signing key
 
 - **WHEN** credentials are issued and the self app's enabled published
   signing key has `key_id` `k1`
-- **THEN** each stream type's `auth_token` carries `kid` `k1` in its JWT
-  header
+- **THEN** each stream type's `auth_token` carries `kid`
+  `<application_id>/k1` in its JWT header
 
 #### Scenario: Algorithm taken from the signing key
 

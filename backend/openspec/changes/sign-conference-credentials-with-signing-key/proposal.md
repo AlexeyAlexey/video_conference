@@ -11,12 +11,15 @@ without a `kid`, published signing keys cannot be used or rotated.
 ## What Changes
 
 - Conference credential tokens are signed with the self stream service
-  app's first enabled signing key (ordered by `inserted_at`): the key's
-  `key_id` travels in the JWT `kid` header, its decrypted `private_key`
+  app's first enabled signing key (ordered by `inserted_at`): the JWT
+  `kid` header is `application_id/key_id` — the app's `id` followed by
+  the key's `key_id` — its decrypted `private_key`
   signs, and its `algorithm` replaces the hardcoded `RS256`.
 - The `StreamService` context gains a way to resolve the self app's
   signing parameters — first enabled signing key by `inserted_at`,
-  private key decrypted — and a private-key decrypt helper.
+  private key decrypted — and a private-key decrypt helper. The resolved
+  parameters include the app's `id`, so the JWT `kid` header encodes
+  `application_id/key_id` and the hardcoded `host` claim is dropped.
 - `TelephoneSwitchboard.ConnectionCredentials.for/1` (conference clause)
   accepts `signing_parameters:` carrying `key_id`, `private_key`, and
   `algorithm`; `TelephoneSwitchboard.AuthToken` signs with them.

@@ -34,7 +34,10 @@ several enabled signing keys at once.
 ### Resolve signing parameters in `StreamService`, mirroring `self_credential/0`
 
 Add `self_signing_parameters/0` (name pending) returning
-`{:ok, %{key_id: kid, private_key: pem, algorithm: alg}}`. A single
+`{:ok, %{application_id: app_id, key_id: kid, private_key: pem,
+algorithm: alg}}` — the app's `id` rides along so the JWT `kid` header
+can encode `application_id/key_id`, replacing the hardcoded
+`host: "local"` claim. A single
 app-driven query left-joins `signing_keys` filtered to
 `enabled == true and not is_nil(key_id) and is_nil(deleted_at)`,
 ordered by `inserted_at` ascending, `limit 1` — keeping
@@ -59,8 +62,10 @@ resolver so callers see one failure shape.
 ### Pass `signing_parameters:` as a required kwarg on the conference clause
 
 `ConnectionCredentials.for(connection_type: "conference", ...,
-signing_parameters: %{key_id:, private_key:, algorithm:})` forwards the
-map into token generation. Making it a required keyword keeps the
+signing_parameters: %{application_id:, key_id:, private_key:,
+algorithm:})` forwards the map into token generation. The token claims
+drop the old `host` field entirely — app identity lives in the `kid`
+header instead. Making it a required keyword keeps the
 change local to the conference path; the `phone_call` clause keeps its
 existing signature and config-key token path untouched.
 
@@ -70,10 +75,11 @@ repeat the query per stream type.
 
 ### Parameterize `AuthToken.generate_token` on the signer
 
-`generate_token(params, %{key_id:, private_key:, algorithm:})` builds
-`Joken.Signer.create(algorithm, %{"pem" => private_key},
-%{"kid" => key_id})` — the third argument places `kid` in the JWT
-protected header. The existing `generate_token/1` (config key, RS256)
+`generate_token(params, %{application_id:, key_id:, private_key:,
+algorithm:})` builds `Joken.Signer.create(algorithm, %{"pem" =>
+private_key}, %{"kid" => "#{application_id}/#{key_id}"})` — the third
+argument places the composite `kid` in the JWT protected header. The
+existing `generate_token/1` (config key, RS256)
 stays for the `phone_call` path.
 
 ### Failure mapping

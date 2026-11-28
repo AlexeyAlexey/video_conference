@@ -29,12 +29,23 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
   end
 
   # Registers a self stream service app with an enabled API key — the
-  # credential conference credential resolution calls the remote with.
+  # credential conference credential resolution calls the remote with —
+  # and an enabled published signing key backed by a real key pair, the
+  # signer of issued auth tokens. Returns `{app, signing_key}`.
   defp self_app_fixture do
     app = enabled_app_fixture(%{"host" => "https://self.example.com"})
     api_key_fixture(app, %{"api_key" => "aak_self_secret"})
     {:ok, _} = StreamService.mark_app_self(app)
-    app
+
+    {public_pem, private_pem} = StreamService.generate_key_pair("RS256")
+
+    signing_key =
+      signing_key_fixture(
+        app,
+        %{"public_key" => public_pem, "private_key" => private_pem}
+      )
+
+    {app, signing_key}
   end
 
   # Stubs the remote connection-info endpoint. `responder` receives the
@@ -378,7 +389,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
           password_required: false
         })
 
-      _self_app = self_app_fixture()
+      {app, signing_key} = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
 
       conn =
@@ -394,14 +405,14 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
               %{
                 "room_id" => video_room_id,
                 "participant_id" => participant_id,
-                "host" => "local",
                 "custom_params" => %{
                   "connection_type" => "conference",
                   "stream_type" => "video"
                 }
               }} =
                AuthTokenTestHelper.parse_and_decode_token_from_uri(
-                 response["stream_server_video_uri"]
+                 response["stream_server_video_uri"],
+                 %{public_key: signing_key.public_key, algorithm: signing_key.algorithm}
                )
 
       assert video_room_id == "conference/video/#{link_id}"
@@ -411,17 +422,22 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
               %{
                 "room_id" => audio_room_id,
                 "participant_id" => ^participant_id,
-                "host" => "local",
                 "custom_params" => %{
                   "connection_type" => "conference",
                   "stream_type" => "audio"
                 }
               }} =
                AuthTokenTestHelper.parse_and_decode_token_from_uri(
-                 response["stream_server_audio_uri"]
+                 response["stream_server_audio_uri"],
+                 %{public_key: signing_key.public_key, algorithm: signing_key.algorithm}
                )
 
       assert audio_room_id == "conference/audio/#{link_id}"
+
+      assert {:ok, kid} =
+               AuthTokenTestHelper.kid_from_uri(response["stream_server_video_uri"])
+
+      assert kid == "#{app.id}/#{signing_key.key_id}"
     end
 
     test "returns error when password is required but not provided", %{conn: conn, phone: phone} do

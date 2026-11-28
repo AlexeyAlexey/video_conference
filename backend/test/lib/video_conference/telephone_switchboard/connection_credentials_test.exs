@@ -1,6 +1,7 @@
 defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
   use VideoConferenceWeb.ConnCase
 
+  alias VideoConference.AdminPortal.StreamService
   alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
   alias VideoConference.TelephoneSwitchboard.ConnectionCredentials
 
@@ -23,9 +24,9 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
                  stream_type: "video",
                  conference_id: 123,
                  participant_id: 42,
-                 host: "local",
                  uri: "https://resolved.example.com:4433",
-                 cert_hash: "abc123"
+                 cert_hash: "abc123",
+                 signing_parameters: signing_parameters()
                )
 
       assert %{
@@ -44,9 +45,9 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
                  stream_type: "audio",
                  conference_id: 123,
                  participant_id: 42,
-                 host: "local",
                  uri: "https://resolved.example.com:4433",
-                 cert_hash: "abc123"
+                 cert_hash: "abc123",
+                 signing_parameters: signing_parameters()
                )
 
       assert %{
@@ -64,9 +65,9 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
                  stream_type: "event",
                  conference_id: 123,
                  participant_id: 42,
-                 host: "local",
                  uri: "https://resolved.example.com:4433",
-                 cert_hash: "abc123"
+                 cert_hash: "abc123",
+                 signing_parameters: signing_parameters()
                )
 
       assert %{
@@ -84,9 +85,9 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
                  stream_type: "video",
                  conference_id: 123,
                  participant_id: 42,
-                 host: "local",
                  uri: "https://resolved.example.com:4433",
-                 cert_hash: nil
+                 cert_hash: nil,
+                 signing_parameters: signing_parameters()
                )
 
       assert %{
@@ -100,6 +101,7 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
     test "embeds connection params in the auth token" do
       conference_id = 123
       participant_id = 42
+      signing_key = signing_key_pair("RS256")
 
       assert {:ok, %{"switchboard_video_uri" => uri}} =
                ConnectionCredentials.for(
@@ -107,24 +109,58 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
                  stream_type: "video",
                  conference_id: conference_id,
                  participant_id: participant_id,
-                 host: "local",
                  uri: "https://resolved.example.com:4433",
-                 cert_hash: nil
+                 cert_hash: nil,
+                 signing_parameters: signing_key.parameters
                )
 
       assert {:ok,
               %{
                 "room_id" => room_id,
                 "participant_id" => ^participant_id,
-                "host" => "local",
                 "stream_type" => "video",
                 "custom_params" => %{
                   "connection_type" => "conference",
                   "stream_type" => "video"
                 }
-              }} = AuthTokenTestHelper.parse_and_decode_token_from_uri(uri)
+              }} =
+               AuthTokenTestHelper.parse_and_decode_token_from_uri(uri, %{
+                 public_key: signing_key.public_key,
+                 algorithm: "RS256"
+               })
 
       assert room_id == "conference/video/#{conference_id}"
+
+      assert {:ok, kid} = AuthTokenTestHelper.kid_from_uri(uri)
+
+      assert kid ==
+               "#{signing_key.parameters.application_id}/#{signing_key.parameters.key_id}"
+    end
+
+    test "signs the auth token with the signing parameters' algorithm" do
+      signing_key = signing_key_pair("ES256")
+
+      assert {:ok, %{"switchboard_video_uri" => uri}} =
+               ConnectionCredentials.for(
+                 connection_type: "conference",
+                 stream_type: "video",
+                 conference_id: 123,
+                 participant_id: 42,
+                 uri: "https://resolved.example.com:4433",
+                 cert_hash: nil,
+                 signing_parameters: signing_key.parameters
+               )
+
+      assert {:ok, %{"room_id" => "conference/video/123"}} =
+               AuthTokenTestHelper.parse_and_decode_token_from_uri(uri, %{
+                 public_key: signing_key.public_key,
+                 algorithm: "ES256"
+               })
+
+      assert {:ok, kid} = AuthTokenTestHelper.kid_from_uri(uri)
+
+      assert kid ==
+               "#{signing_key.parameters.application_id}/#{signing_key.parameters.key_id}"
     end
 
     test "returns error for invalid stream_type" do
@@ -134,22 +170,22 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
                  stream_type: "smoke_signals",
                  conference_id: 12345,
                  participant_id: 123,
-                 host: "local",
                  uri: "https://resolved.example.com:4433",
-                 cert_hash: nil
+                 cert_hash: nil,
+                 signing_parameters: signing_parameters()
                )
     end
 
-    test "raises when host is not a binary" do
+    test "raises when participant_id is not an integer" do
       assert_raise FunctionClauseError, fn ->
         ConnectionCredentials.for(
           connection_type: "conference",
           stream_type: "video",
           conference_id: "conf-123",
-          participant_id: 42,
-          host: nil,
+          participant_id: nil,
           uri: "https://resolved.example.com:4433",
-          cert_hash: nil
+          cert_hash: nil,
+          signing_parameters: signing_parameters()
         )
       end
     end
@@ -262,6 +298,22 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
 
       assert room_id == "phone_call/audio/#{called_at}/#{phone_call_id}"
     end
+  end
+
+  defp signing_parameters(algorithm \\ "RS256"), do: signing_key_pair(algorithm).parameters
+
+  defp signing_key_pair(algorithm) do
+    {public_pem, private_pem} = StreamService.generate_key_pair(algorithm)
+
+    %{
+      parameters: %{
+        application_id: Ecto.UUID.generate(),
+        key_id: Ecto.UUID.generate(),
+        private_key: private_pem,
+        algorithm: algorithm
+      },
+      public_key: public_pem
+    }
   end
 
   defp assert_stream_uri(uri, stream_type) do

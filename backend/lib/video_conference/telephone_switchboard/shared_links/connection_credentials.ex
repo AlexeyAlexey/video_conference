@@ -47,9 +47,10 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
           do: %{key: "#{link_id}/#{type}", country_code: link_country(shared_link)}
 
     with {:ok, host, secret} <- self_credential(),
+         {:ok, signing_parameters} <- self_signing_parameters(),
          {:ok, entries} <- connection_info(host, secret, keys),
          {:ok, credentials} <-
-           build_credentials(entries, link_id, stream_types, participant_id) do
+           build_credentials(entries, link_id, stream_types, participant_id, signing_parameters) do
       {:ok, Map.put(credentials, "participant_id", participant_id)}
     end
   end
@@ -66,6 +67,17 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       {:error, error} ->
         Logger.error("Failed to resolve the self stream service credential: #{inspect(error)}")
+        {:error, :service_unavailable}
+    end
+  end
+
+  defp self_signing_parameters do
+    case StreamService.self_signing_parameters() do
+      {:ok, signing_parameters} ->
+        {:ok, signing_parameters}
+
+      {:error, error} ->
+        Logger.error("Failed to resolve the self app signing parameters: #{inspect(error)}")
         {:error, :service_unavailable}
     end
   end
@@ -89,7 +101,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
   defp remote_error_detail(_body), do: "No stream server available"
 
-  defp build_credentials(entries, link_id, stream_types, participant_id) do
+  defp build_credentials(entries, link_id, stream_types, participant_id, signing_parameters) do
     entries_by_key = Map.new(entries, fn entry -> {entry["key"], entry} end)
 
     Enum.reduce_while(stream_types, {:ok, %{}}, fn type, {:ok, acc} ->
@@ -102,9 +114,9 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
                  stream_type: type,
                  conference_id: link_id,
                  participant_id: participant_id,
-                 host: "local",
                  uri: url,
-                 cert_hash: entry["cert_hash"]
+                 cert_hash: entry["cert_hash"],
+                 signing_parameters: signing_parameters
                ) do
             {:ok, cred} -> {:cont, {:ok, Map.merge(acc, cred)}}
             {:error, error} -> {:halt, {:error, error}}

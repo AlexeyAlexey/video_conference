@@ -699,4 +699,55 @@ defmodule VideoConference.AdminPortal.StreamService do
 
   defp fetch_signing_key(%StreamServiceSigningKey{} = key), do: key
   defp fetch_signing_key(id), do: get_signing_key!(id)
+
+  @doc """
+  Decrypts a stored signing key `private_key` ciphertext, returning
+  `{:ok, plaintext}` or `:error`.
+  """
+  def decrypt_signing_key(%StreamServiceSigningKey{private_key: ciphertext})
+      when is_binary(ciphertext) do
+    KeyEncryption.decrypt(ciphertext)
+  end
+
+  def decrypt_signing_key(%StreamServiceSigningKey{}), do: :error
+
+  @doc """
+  Returns the `self` app's JWT signing parameters — `{:ok,
+  %{application_id: id, key_id: kid, private_key: pem, algorithm:
+  alg}}` of the app marked `self` and its first enabled published
+  signing key (ordered by `inserted_at`), with the stored private key
+  decrypted. Returns `{:error, :no_self_app}` when no enabled app is
+  marked `self`, and `{:error, :no_enabled_signing_key}` when it has no
+  enabled published key or its stored private key fails to decrypt.
+  """
+  def self_signing_parameters do
+    Repo.one(
+      from a in StreamServiceApp,
+        left_join: k in assoc(a, :signing_keys),
+        on: is_nil(k.deleted_at) and k.enabled == true and not is_nil(k.key_id),
+        where: a.self == true and a.enabled == true,
+        order_by: [asc: k.inserted_at],
+        limit: 1,
+        select: {a.id, k}
+    )
+    |> case do
+      nil -> {:error, :no_self_app}
+      {_app_id, nil} -> {:error, :no_enabled_signing_key}
+      {app_id, key} -> signing_parameters(app_id, key)
+    end
+  end
+
+  defp signing_parameters(application_id, %StreamServiceSigningKey{} = key) do
+    with {:ok, private_key} <- decrypt_signing_key(key) do
+      {:ok,
+       %{
+         application_id: application_id,
+         key_id: key.key_id,
+         private_key: private_key,
+         algorithm: key.algorithm
+       }}
+    else
+      _ -> {:error, :no_enabled_signing_key}
+    end
+  end
 end

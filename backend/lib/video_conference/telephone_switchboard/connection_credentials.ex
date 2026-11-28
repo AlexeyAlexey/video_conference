@@ -13,17 +13,15 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
         stream_type: stream_type,
         conference_id: conference_id,
         participant_id: participant_id,
-        host: host,
         uri: uri,
-        cert_hash: cert_hash
+        cert_hash: cert_hash,
+        signing_parameters: signing_parameters
       )
-      when stream_type in @stream_type and is_binary(host) and is_integer(participant_id) and
-             is_binary(uri) do
+      when stream_type in @stream_type and is_integer(participant_id) and is_binary(uri) do
     token_params = %{
       room_id: "#{connection_type}/#{stream_type}/#{conference_id}",
       participant_id: participant_id,
       stream_type: stream_type,
-      host: host,
       custom_params: %{
         "connection_type" => connection_type,
         "stream_type" => stream_type
@@ -33,7 +31,7 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
     {:ok,
      %{
        "switchboard_#{stream_type}_uri" =>
-         "#{uri}/#{stream_type}?auth_token=#{switchboard_auth_token(token_params)}",
+         "#{uri}/#{stream_type}?auth_token=#{switchboard_auth_token(token_params, signing_parameters)}",
        "switchboard_#{stream_type}_server_cert_hash" => cert_hash
      }}
   end
@@ -104,9 +102,9 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
         stream_type: stream_type,
         conference_id: _conference_id,
         participant_id: _participant_id,
-        host: _host,
         uri: _uri,
-        cert_hash: _cert_hash
+        cert_hash: _cert_hash,
+        signing_parameters: _signing_parameters
       )
       when stream_type not in @stream_type do
     {:error, "stream_type_format_is_wrong"}
@@ -114,6 +112,15 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
 
   defp switchboard_auth_token(params) when is_map(params) do
     {:ok, auth_token} = AuthToken.generate_token(params)
+    auth_token
+  end
+
+  defp switchboard_auth_token(
+         params,
+         %{application_id: _, key_id: _, private_key: _, algorithm: _} = signing_parameters
+       )
+       when is_map(params) do
+    {:ok, auth_token} = AuthToken.generate_token(params, signing_parameters)
     auth_token
   end
 

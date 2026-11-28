@@ -5,16 +5,17 @@
 ### Requirement: Self app signing parameters resolution
 
 The system SHALL resolve JWT signing parameters for the enabled app
-marked `self`: the first enabled, published (`key_id` present),
-non-deleted signing key ordered by `inserted_at`, returning its
-`key_id`, `algorithm`, and decrypted `private_key`.
+marked `self`: the app's `id` (`application_id`) and the first enabled,
+published (`key_id` present), non-deleted signing key ordered by
+`inserted_at`, returning its `key_id`, `algorithm`, and decrypted
+`private_key`.
 
 #### Scenario: First enabled published key returned
 
 - **WHEN** the self app has enabled published signing keys
-- **THEN** the parameters carry the `key_id`, `algorithm`, and decrypted
-  `private_key` of the enabled published key with the earliest
-  `inserted_at`
+- **THEN** the parameters carry the app's `id` (`application_id`) and
+  the `key_id`, `algorithm`, and decrypted `private_key` of the enabled
+  published key with the earliest `inserted_at`
 
 #### Scenario: Disabled, unpublished, and deleted keys skipped
 

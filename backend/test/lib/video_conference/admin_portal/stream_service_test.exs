@@ -1528,4 +1528,127 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
       assert {:error, :no_enabled_api_key} = StreamService.self_credential()
     end
   end
+
+  describe "decrypt_signing_key/1" do
+    test "round-trips the stored private key" do
+      app = app_fixture()
+      key = signing_key_fixture(app, %{"private_key" => "private_pem_round_trip"})
+
+      assert {:ok, "private_pem_round_trip"} = StreamService.decrypt_signing_key(key)
+    end
+
+    test "returns :error for an undecryptable ciphertext" do
+      key = %StreamServiceSigningKey{private_key: "not-a-ciphertext"}
+
+      assert :error = StreamService.decrypt_signing_key(key)
+    end
+  end
+
+  describe "self_signing_parameters/0" do
+    test "returns the self app's first enabled published key with the private key decrypted" do
+      app = app_fixture()
+      key = signing_key_fixture(app, %{"private_key" => "private_pem_self"})
+      assert {:ok, app} = StreamService.mark_app_self(app)
+      assert {:ok, _enabled} = StreamService.enable_app(app)
+
+      assert {:ok,
+              %{
+                application_id: application_id,
+                key_id: key_id,
+                private_key: "private_pem_self",
+                algorithm: "RS256"
+              }} = StreamService.self_signing_parameters()
+
+      assert application_id == app.id
+      assert key_id == key.key_id
+    end
+
+    test "selects the earliest enabled published key by inserted_at" do
+      app = app_fixture()
+      second = signing_key_fixture(app, %{"private_key" => "private_pem_second"})
+      first = signing_key_fixture(app, %{"private_key" => "private_pem_first"})
+      assert {:ok, app} = StreamService.mark_app_self(app)
+      assert {:ok, _enabled} = StreamService.enable_app(app)
+
+      backdate_signing_key(first, ~N[2020-01-01 00:00:00])
+
+      assert {:ok, %{key_id: key_id, private_key: "private_pem_first"}} =
+               StreamService.self_signing_parameters()
+
+      assert key_id == first.key_id
+      refute key_id == second.key_id
+    end
+
+    test "skips disabled, unpublished, and deleted keys" do
+      app = app_fixture()
+      assert {:ok, app} = StreamService.mark_app_self(app)
+      assert {:ok, _enabled} = StreamService.enable_app(app)
+
+      disabled = signing_key_fixture(app, %{"enabled" => false})
+      unpublished = signing_key_fixture(app, %{"key_id" => nil})
+      deleted = signing_key_fixture(app)
+
+      Repo.update_all(
+        from(k in StreamServiceSigningKey, where: k.id == ^deleted.id),
+        set: [deleted_at: DateTime.utc_now(), private_key: nil]
+      )
+
+      for key <- [disabled, unpublished, deleted] do
+        backdate_signing_key(key, ~N[2020-01-01 00:00:00])
+      end
+
+      published = signing_key_fixture(app, %{"private_key" => "private_pem_published"})
+      backdate_signing_key(published, ~N[2020-01-02 00:00:00])
+
+      assert {:ok, %{key_id: key_id, private_key: "private_pem_published"}} =
+               StreamService.self_signing_parameters()
+
+      assert key_id == published.key_id
+    end
+
+    test "returns {:error, :no_self_app} when no app is marked self" do
+      app = enabled_app_fixture()
+      signing_key_fixture(app)
+
+      assert {:error, :no_self_app} = StreamService.self_signing_parameters()
+    end
+
+    test "returns {:error, :no_self_app} when the self app is disabled" do
+      app = app_fixture()
+      signing_key_fixture(app)
+      assert {:ok, _marked} = StreamService.mark_app_self(app)
+
+      assert {:error, :no_self_app} = StreamService.self_signing_parameters()
+    end
+
+    test "returns {:error, :no_enabled_signing_key} when the self app has no published key" do
+      app = app_fixture()
+      _unpublished = signing_key_fixture(app, %{"key_id" => nil})
+      assert {:ok, app} = StreamService.mark_app_self(app)
+      assert {:ok, _enabled} = StreamService.enable_app(app)
+
+      assert {:error, :no_enabled_signing_key} = StreamService.self_signing_parameters()
+    end
+
+    test "returns {:error, :no_enabled_signing_key} when the private key fails to decrypt" do
+      app = app_fixture()
+      key = signing_key_fixture(app)
+      assert {:ok, app} = StreamService.mark_app_self(app)
+      assert {:ok, _enabled} = StreamService.enable_app(app)
+
+      Repo.update_all(
+        from(k in StreamServiceSigningKey, where: k.id == ^key.id),
+        set: [private_key: "not-a-ciphertext"]
+      )
+
+      assert {:error, :no_enabled_signing_key} = StreamService.self_signing_parameters()
+    end
+  end
+
+  defp backdate_signing_key(%StreamServiceSigningKey{} = key, inserted_at) do
+    Repo.update_all(
+      from(k in StreamServiceSigningKey, where: k.id == ^key.id),
+      set: [inserted_at: inserted_at]
+    )
+  end
 end
