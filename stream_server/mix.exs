@@ -30,7 +30,9 @@ defmodule StreamServer.MixProject do
       # A JSON Web Token (JWT) Library.
       {:joken, "~> 2.6"},
       #  A blazing fast JSON parser and generator in pure Elixir.
-      {:jason, "~> 1.4"}
+      {:jason, "~> 1.4"},
+      {:req, "~> 0.5"},
+      {:plug, "~> 1.0", only: :test}
       # {:dep_from_hexpm, "~> 0.3.0"},
       # {:dep_from_git, git: "https://github.com/elixir-lang/my_dep.git", tag: "0.1.0"}
     ]

@@ -52,6 +52,7 @@ StreamServer.Application (OTP Application)
 | Module | Purpose |
 |--------|---------|
 | `StreamServer.ConnectionHandler` | Handles new HTTP3 connections, JWT authentication |
+| `StreamServer.AuthUserConnection` | JWT auth pipeline: `kid` → portal key fetch/cache → verify → namespaced room |
 | `StreamServer.StreamHandler` | Manages bidirectional/unidirectional streams |
 | `StreamServer.PhoneCallManager` | Orchestrates audio/video phone calls |
 | `StreamServer.AudioPhoneCallManager` / `VideoPhoneCallManager` | GenServers for individual call sessions |
@@ -60,28 +61,24 @@ StreamServer.Application (OTP Application)
 
 ## Authentication Flow
 
-1. Client sends JWT token in URL path: `https://localhost:4433/authToken?token=xxx`
+1. Client sends JWT token in URL query: `https://localhost:4433/authToken?auth_token=xxx`
 2. `SessionParameters.parse/1` extracts query params including `auth_token`
-3. `AuthUserConnection.auth/1` verifies JWT using RS256 signature
-4. Public key fetched from trusted hosts via `HostPublicKey.fetch/1`
+3. `AuthUserConnection.auth/1` reads the `kid` header (`application_id/key_id`) via `Joken.peek_header/1` — tokens without a `kid` are rejected (no `host`-claim fallback)
+4. The public key is resolved from `StreamServer.Auth.PublicKeyCache` (ETS, 60s TTL) or fetched from the admin portal via `StreamServer.Auth.StreamAdminKey.fetch/2`:
+   `GET {STREAM_ADMIN_URL}/stream-server-admin/api/stream-server/public-key?application_id=...&public_key_id=...` with the `X-API-Key: STREAM_ADMIN_API_KEY` header
+5. `AuthToken.verify_token/3` verifies the signature using the algorithm the portal declares for the key (`RS256`, `ES256`, `EdDSA`, ...), not a hardcoded one
+6. The session `room_id` is namespaced: `application_id/room_id` — the `kid`'s application id prefixes the claim's `room_id`, isolating PubSub topics per application
 
 ### JWT Claims Format
 
-**Phone Call:**
-```json
-{
-  "from": "user_id",
-  "to": "target_user_id", 
-  "type": "phone_call",
-  "direction": "outcome|income"
-}
-```
+The `kid` header selects the verification key. Required claims:
 
-**Conference:**
 ```json
 {
-  "type": "conference",
-  "conference_id": "room_id"
+  "room_id": "conference/audio/42",
+  "participant_id": 123,
+  "stream_type": "audio|video|event",
+  "custom_params": {}
 }
 ```
 
@@ -115,7 +112,8 @@ HOST="0.0.0.0"  # or "localhost"
 PORT=4433
 SSL_KEY_PATH=/path/to/server.key
 SSL_CERT_PATH=/path/to/server.crt
-JWT_SECRET="xxxxxxxxxxxxxxxxx"  # For JWT signing
+STREAM_ADMIN_URL="http://localhost:4000"  # Backend base URL hosting the stream server admin portal
+STREAM_ADMIN_API_KEY="ssak_..."           # Stream-server API key issued by the portal
 ```
 
 ### Certificate Requirements
@@ -170,9 +168,9 @@ const StreamServer = new WebTransport(`https://localhost:4433/authToken`);
 3. Add PubSub topic subscription in `StreamHandler.handle_stream/3`
 
 ### Modifying Authentication
-1. Update `AuthToken.verify_token/2` for JWT claims structure
+1. Update `AuthToken.verify_token/3` for JWT claims structure
 2. Modify `AuthUserConnection.auth/1` to handle new claim formats
-3. Update trusted hosts in `TrustedHost` module
+3. Key resolution lives in `StreamAdminKey` (portal fetch) and `PublicKeyCache` (60s ETS cache)
 
 ---
 

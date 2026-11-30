@@ -4,9 +4,6 @@ defmodule StreamServer.StreamHandler do
 
   alias Wtransport.Stream
   alias StreamServer.PackageStreamHandler.Package, as: PackageHandler
-  alias StreamServer.PackageStreamHandler.PackageDecoder
-  alias StreamServer.StreamHeandlerHealthCheck
-  # alias StreamServer.PackageStreamHandler.PackageEncoder
 
   def handle_stream(
         %Stream{} = _stream,
@@ -93,13 +90,13 @@ defmodule StreamServer.StreamHandler do
 
   @impl Wtransport.StreamHandler
   def handle_data(
-        data,
+        _data,
         %Stream{stream_type: :bi},
         %{
           room_id: _room_id,
           participant_id: _participant_id,
           stream_type: stream_type,
-          package_handler: package_handler
+          package_handler: _package_handler
         } =
           state
       )

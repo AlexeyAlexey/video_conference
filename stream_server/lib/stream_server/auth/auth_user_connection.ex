@@ -1,21 +1,21 @@
 defmodule StreamServer.AuthUserConnection do
   require Logger
 
-  alias StreamServer.Auth.TrustedHost
-  alias StreamServer.Auth.HostPublicKey
+  alias StreamServer.Auth.PublicKeyCache
+  alias StreamServer.Auth.StreamAdminKey
 
   def auth(auth_token) when is_binary(auth_token) do
     with :ok <- check_if_auth_token_present(auth_token),
-         {:ok, host} <- extract_host(auth_token),
-         {:ok, public_key} <- get_public_key(host),
+         {:ok, kid, app_id, key_id} <- extract_kid(auth_token),
+         {:ok, public_key, algorithm} <- get_public_key(kid, app_id, key_id),
          {:ok, claims} <-
-           StreamServer.AuthToken.verify_token(auth_token, public_key),
+           StreamServer.AuthToken.verify_token(auth_token, public_key, algorithm),
          {:ok, room_id} <- select_room_id(claims),
          {:ok, participant_id} <- select_participant_id(claims),
          {:ok, stream_type} <- select_stream_type(claims) do
       {:ok,
        %{
-         room_id: room_id,
+         room_id: app_id <> "/" <> room_id,
          participant_id: participant_id,
          stream_type: stream_type,
          custom_params: Map.get(claims, "custom_params", %{})
@@ -26,8 +26,8 @@ defmodule StreamServer.AuthUserConnection do
 
       {:error, error}
       when error in [
-             "host is not trusted",
-             "public key cannot be fetched from host",
+             "kid is missing or malformed",
+             "public key cannot be fetched",
              "auth token is required",
              "room_id is reuired",
              "participant_id is reuired",
@@ -53,25 +53,26 @@ defmodule StreamServer.AuthUserConnection do
 
   defp check_if_auth_token_present(_), do: :ok
 
-  defp extract_host(auth_token) when is_binary(auth_token) do
-    [_head, body, _signature] = String.split(auth_token, ".")
-
-    host =
-      Base.decode64!(body, padding: false)
-      |> Jason.decode!()
-      |> Map.get("host")
-
-    if host do
-      {:ok, host}
+  defp extract_kid(auth_token) do
+    with {:ok, %{"kid" => kid}} when is_binary(kid) <- Joken.peek_header(auth_token),
+         [app_id, key_id] <- String.split(kid, "/", parts: 2) do
+      {:ok, kid, app_id, key_id}
     else
-      {:ok, "host is not found in auth token"}
+      _ -> {:error, "kid is missing or malformed"}
     end
   end
 
-  defp get_public_key(host) when is_binary(host) do
-    with {:ok, endpoint} <- TrustedHost.get_endpoint_by_name(host),
-         {:ok, public_key} <- HostPublicKey.fetch(endpoint) do
-      {:ok, public_key}
+  defp get_public_key(kid, app_id, key_id) do
+    case PublicKeyCache.lookup(kid) do
+      {:ok, _public_key, _algorithm} = cached ->
+        cached
+
+      :error ->
+        with {:ok, public_key, algorithm} <- StreamAdminKey.fetch(app_id, key_id) do
+          PublicKeyCache.put(kid, public_key, algorithm)
+
+          {:ok, public_key, algorithm}
+        end
     end
   end
 

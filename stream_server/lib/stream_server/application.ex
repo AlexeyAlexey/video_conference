@@ -14,6 +14,7 @@ defmodule StreamServer.Application do
       # {StreamServer.Worker, arg}
       {Registry, name: AudioPhoneCallManager, keys: :unique},
       {Registry, name: VideoPhoneCallManager, keys: :unique},
+      StreamServer.Auth.PublicKeyCache,
       {Wtransport.Supervisor, options},
       PubSub,
       {DynamicSupervisor,

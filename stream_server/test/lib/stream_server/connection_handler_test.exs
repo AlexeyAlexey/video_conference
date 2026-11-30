@@ -1,14 +1,43 @@
 defmodule StreamServer.ConnectionHandlerTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case, async: false
 
   import StreamServer.ConnectionSessionMock
+
   alias StreamServer.ConnectionHandler
   alias StreamServer.AuthToken
+  alias StreamServer.TestKeys
+
+  @stub __MODULE__.PortalStub
+
+  setup do
+    Application.put_env(:stream_server, :stream_admin_req_opts,
+      plug: {Req.Test, @stub},
+      retry: false
+    )
+
+    {private_pem, public_pem} = TestKeys.generate_pair()
+
+    Req.Test.stub(@stub, fn conn ->
+      Req.Test.json(conn, %{"key" => public_pem, "algorithm" => "RS256"})
+    end)
+
+    on_exit(fn -> Application.delete_env(:stream_server, :stream_admin_req_opts) end)
+
+    {:ok, private_pem: private_pem, app_id: "app-#{System.unique_integer([:positive])}"}
+  end
+
+  defp sign(context, claims) do
+    {:ok, auth_token} =
+      AuthToken.generate_token(claims, context.private_pem,
+        headers: %{"kid" => "#{context.app_id}/key-1"}
+      )
+
+    auth_token
+  end
 
   describe "phone call" do
-    test "successfully" do
+    test "successfully", context do
       data = %{
-        host: "local",
         room_id: "phone_call:123e4567-e89b-12d3-a456-426614174000",
         participant_id: 123,
         stream_type: "audio",
@@ -22,11 +51,7 @@ defmodule StreamServer.ConnectionHandlerTest do
         }
       }
 
-      {:ok, auth_token} =
-        AuthToken.generate_token(
-          data,
-          System.fetch_env!("JWT_LOCAL_HOST_SECRET_KEY")
-        )
+      auth_token = sign(context, data)
 
       assert {:continue, state} =
                mock_connection_session(path: "/", auth_token: auth_token)
@@ -35,6 +60,7 @@ defmodule StreamServer.ConnectionHandlerTest do
       assert state ==
                data
                |> Map.take([:room_id, :participant_id, :custom_params, :stream_type])
+               |> Map.update!(:room_id, &(context.app_id <> "/" <> &1))
     end
 
     test "auth token is required" do
@@ -45,25 +71,20 @@ defmodule StreamServer.ConnectionHandlerTest do
   end
 
   describe "conference" do
-    test "successfully" do
+    test "successfully", context do
       data = %{
-        host: "local",
-        room_id: "phone_call:123e4567-e89b-12d3-a456-426614174000",
+        room_id: "conference/audio/42",
         participant_id: 123,
         stream_type: "audio",
         custom_params: %{
           "id" => "id",
           "conference_id" => "XXXXXXXXXX",
           "stream_type" => "audio",
-          "type" => "phone_call"
+          "type" => "conference"
         }
       }
 
-      {:ok, auth_token} =
-        AuthToken.generate_token(
-          data,
-          System.fetch_env!("JWT_LOCAL_HOST_SECRET_KEY")
-        )
+      auth_token = sign(context, data)
 
       assert {:continue, state} =
                mock_connection_session(path: "/", auth_token: auth_token)
@@ -72,6 +93,7 @@ defmodule StreamServer.ConnectionHandlerTest do
       assert state ==
                data
                |> Map.take([:room_id, :participant_id, :custom_params, :stream_type])
+               |> Map.update!(:room_id, &(context.app_id <> "/" <> &1))
     end
 
     test "auth token is required" do
