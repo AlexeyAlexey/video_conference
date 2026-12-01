@@ -41,3 +41,63 @@ stream_server (media relay)
   - [frontend/README.md](frontend/README.md) — `npm install`, `npm run dev`, Vitest
   - [backend/README.md](backend/README.md) — `dotenv -e .env iex -S mix phx.server`, `dotenv -e .env.test mix test`
   - [stream_server/README.md](stream_server/README.md) — `dotenv -e .env iex -S mix` (requires a Rust toolchain for the `wtransport` NIF)
+
+## Initializing a fresh deployment
+
+After a clean checkout (or a fresh database), the pieces have to be registered
+in the backend's two admin portals before media can flow. Both portals ship
+with seeded credentials `admin@admin.com` / `admin` — change them on any real
+deployment.
+
+Start the backend first (`cd backend && mix setup && dotenv -e .env mix phx.server`),
+then work through the steps below.
+
+### 1. Stream server admin portal (`/stream-server-admin`)
+
+Sign in at <http://localhost:4000/stream-server-admin/log-in>.
+
+1. **Create an application** at <http://localhost:4000/stream-server-admin/applications> — copy its UUID, it is needed again in step 2.
+2. **Create an application API key** (`aak_` secret) at <http://localhost:4000/stream-server-admin/api-keys> — copy the secret; it is shown only once. The backend uses it to call the portal's `connection-info` API.
+3. **Register the stream server** at <http://localhost:4000/stream-server-admin/stream-servers> — set its host, the SHA-256 `cert_hash` of its TLS certificate (see [stream_server/README.md](stream_server/README.md) for how to compute it), and a country code (e.g. `us`) so per-country server pools resolve.
+4. **Assign the application to the stream server** — from the stream server's assign action (`/stream-server-admin/stream-servers/:id/assign`) or the application's `/applications/stream-servers` page. A server can only fetch public keys for applications it is assigned to.
+5. **Create a stream server API key** (`ssak_` secret) at <http://localhost:4000/stream-server-admin/stream-servers/api-keys> — this authenticates the stream server itself when it fetches public keys from the portal. Save the secret to `stream_server/ssak_key` (see `stream_server/ssak_key.example` for the format); that file is what `STREAM_ADMIN_API_KEY_FILE` points at in the stream server's `.env`.
+6. **Add a stream server public key** at <http://localhost:4000/stream-server-admin/applications/stream-server-public-keys> — paste the **public** half of the signing key pair created in the admin portal (step 2.3 below), with the same algorithm. The record's own UUID is the `public_key_id` the stream server later passes when fetching it — so it must be copied into the signing key's `key_id` (step 2.3).
+
+### 2. Admin portal (`/admin`)
+
+Sign in at <http://127.0.0.1:4000/admin/log-in>.
+
+1. **Create a stream service app** at <http://127.0.0.1:4000/admin/stream-service/apps> — use the **same UUID** as the portal application from step 1.1 and this deployment's base URL as its host (e.g. `http://localhost:4000`). Enable it and mark it **`self`** via its per-row toggle — the self app's host + API key is what the backend uses to resolve stream servers for shared-link conferences.
+2. **Add an API key** at <http://127.0.0.1:4000/admin/stream-service/apps/api-keys> — paste the `aak_` secret from step 1.2. At most one API key may be enabled per app.
+3. **Add a signing key** at <http://127.0.0.1:4000/admin/stream-service/apps/signing-keys> — generate or paste a key pair (e.g. RS256); the private key is stored encrypted and signs the stream-server JWTs (`kid` = `<application_id>/<key_id>`). Then:
+   - create the portal public-key record from its public key (step 1.6 above);
+   - set the signing key's **`key_id` to that record's UUID** and enable the key — a key without `key_id` stays disabled because a JWT without a `kid` is unverifiable.
+
+### 3. Stream server
+
+```bash
+cd stream_server
+cp .env.example .env
+# edit .env:
+#   SSL_KEY_PATH / SSL_CERT_PATH   — TLS cert (self-signed must be <= 14 days valid)
+#   STREAM_ADMIN_URL=http://localhost:4000
+#   STREAM_ADMIN_API_KEY_FILE=<abs path>/stream_server/ssak_key
+mix deps.get
+dotenv -e .env iex -S mix        # listens on HOST:PORT (default 4433, UDP/QUIC)
+```
+
+The `ssak_` secret lives in `stream_server/ssak_key`; the file is re-read every
+~10s, so rotating the key is just rewriting it — no restart needed.
+
+### 4. Frontend
+
+```bash
+cd frontend
+npm install
+npm run dev                      # http://localhost:5173
+```
+
+`.env.development` must point at the backend (`VITE_MANAGER_SERVER_HOST`,
+`VITE_MANAGER_HTTP_SERVER_PORT`, `VITE_MANAGER_WEBSOCKET_SERVER_PROTOCOL`).
+Register a phone with an invitation token:
+`http://localhost:5173/register-phone?invitation_token=1234321`.
