@@ -41,7 +41,7 @@ Set up environment variables (see the table below — `.env.example` shows the f
 
 ```bash
 cp .env.example .env
-# edit .env: set SSL_KEY_PATH / SSL_CERT_PATH / JWT_LOCAL_HOST_PUBLIC_KEY
+# edit .env: set SSL_KEY_PATH / SSL_CERT_PATH / STREAM_ADMIN_URL / STREAM_ADMIN_API_KEY
 ```
 
 Install dependencies and start the server:
@@ -60,8 +60,11 @@ dotenv -e .env iex -S mix
 | `PORT` | yes | Port to listen on, e.g. `4433` |
 | `SSL_KEY_PATH` | yes | Path to the TLS private key |
 | `SSL_CERT_PATH` | yes | Path to the TLS certificate |
-| `JWT_LOCAL_HOST_PUBLIC_KEY` | yes | PEM public key used to verify JWTs issued by the `local` trusted host |
-| `JWT_LOCAL_HOST_SECRET_KEY` | tests only | PEM private key used to sign test JWTs |
+| `STREAM_ADMIN_URL` | yes | Base URL of the stream server admin portal |
+| `STREAM_ADMIN_API_KEY` | yes* | `ssak_` secret sent as `X-API-Key` to the portal |
+| `STREAM_ADMIN_API_KEY_FILE` | yes* | Alternative to `STREAM_ADMIN_API_KEY`: path to a file holding the secret, re-read every 10s — rotate the key by rewriting the file, no restart needed |
+
+\* Provide either `STREAM_ADMIN_API_KEY` or `STREAM_ADMIN_API_KEY_FILE`; the file takes precedence when both are set.
 
 ## TLS certificates
 
@@ -171,7 +174,8 @@ docker run --name stream_server \
   -e MIX_ENV=prod \
   -e HOST="0.0.0.0" \
   -e PORT=4433 \
-  -e JWT_LOCAL_HOST_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\n..." \
+  -e STREAM_ADMIN_URL="http://localhost:4000" \
+  -e STREAM_ADMIN_API_KEY="ssak_..." \
   -e SSL_KEY_PATH=/app/certs/server.key \
   -e SSL_CERT_PATH=/app/certs/server.crt \
   stream_server
@@ -263,10 +267,17 @@ environment variables:
 MIX_ENV=prod
 HOST="your ip"
 PORT=4433
-JWT_LOCAL_HOST_PUBLIC_KEY="-----BEGIN PUBLIC KEY-----\n..."
+STREAM_ADMIN_URL="http://your-backend:4000"
+STREAM_ADMIN_API_KEY_FILE=/home/env/stream_server_api_key
 SSL_KEY_PATH=/home/certs/server.key
 SSL_CERT_PATH=/home/certs/server.crt
 ```
+
+With `STREAM_ADMIN_API_KEY_FILE` the `ssak_` secret lives in a plain file
+(`/home/env/stream_server_api_key`) instead of `EnvironmentFile`, so
+rotating it is just rewriting that file — the running server picks it up
+within ~10s, no `systemctl restart`. Use `STREAM_ADMIN_API_KEY` instead if
+you prefer a static env var.
 
 Set ownership and permissions, then enable the service:
 

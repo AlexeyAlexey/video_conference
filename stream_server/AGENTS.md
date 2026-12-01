@@ -114,6 +114,7 @@ SSL_KEY_PATH=/path/to/server.key
 SSL_CERT_PATH=/path/to/server.crt
 STREAM_ADMIN_URL="http://localhost:4000"  # Backend base URL hosting the stream server admin portal
 STREAM_ADMIN_API_KEY="ssak_..."           # Stream-server API key issued by the portal
+STREAM_ADMIN_API_KEY_FILE=/path/to/key    # Optional alternative: read the key from a file, re-read every 10s — rotation needs no restart (see Auth.AdminApiKey)
 ```
 
 ### Certificate Requirements

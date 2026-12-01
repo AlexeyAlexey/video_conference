@@ -1,6 +1,8 @@
 defmodule StreamServer.StreamAdminAPI do
   require Logger
 
+  alias StreamServer.Auth.AdminApiKey
+
   @public_key_path "/stream-server-admin/api/stream-server/public-key"
 
   def fetch_public_key(app_id, key_id) do
@@ -36,7 +38,7 @@ defmodule StreamServer.StreamAdminAPI do
 
   defp base_url, do: System.fetch_env!("STREAM_ADMIN_URL")
 
-  defp api_key, do: System.fetch_env!("STREAM_ADMIN_API_KEY")
+  defp api_key, do: AdminApiKey.get()
 
   defp req_opts, do: Application.get_env(:stream_server, :stream_admin_req_opts, [])
 end
