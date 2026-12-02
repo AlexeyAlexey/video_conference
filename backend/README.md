@@ -124,7 +124,26 @@ A default application and API key are seeded by migration — set `DEFAULT_STREA
 
 ### Connecting this deployment to the registry
 
-Shared-link conference credentials resolve their stream server dynamically: when a participant requests credentials, the backend calls the portal's `connection-info` API for the `{link_id}/{type}` keys and embeds the returned `url`/`cert_hash` into the signed auth tokens. For that to work, this deployment must be registered on both sides:
+Shared-link conference credentials resolve their stream server dynamically: when a participant requests credentials, the backend calls the portal's `connection-info` API for the `{link_id}/{type}` keys and embeds the returned `url`/`cert_hash` into the signed auth tokens. For that to work, this deployment must be registered on both sides.
+
+The registration is automated by four `mix init.*` tasks. For a local deployment the `./init.sh` script runs the whole sequence — it chains the outputs, starts `mix phx.server` itself for the publish step (unless `--no-server`), and can write the `ssak_` secret straight to a file with `--ssak-file`:
+
+```bash
+./init.sh --ssak-file ../stream_server/ssak_key
+```
+
+Or run the tasks by hand, in order — each prints the values the next one needs (all accept `--output-format json`):
+
+```bash
+dotenv -e .env mix init.stream_server_admin.application  # → application_id, aak_ api_key
+dotenv -e .env mix init.admin.stream_service --app-id <application_id> --api-key <aak_...>
+dotenv -e .env mix init.stream_server_admin.stream_server --app-id <application_id>  # → ssak_ api_key
+dotenv -e .env mix init.admin.signing_key                # publishes the JWT signing key
+```
+
+The last task is the only one that does real HTTP: it publishes the signing key through the running backend's `public-keys` API, so `dotenv -e .env mix phx.server` must be up and reachable at the app host (`--host`, default `http://localhost:4000`). See "Initializing a fresh deployment" in the repo-root `README.md` for the full walkthrough.
+
+To do the same by hand in the portal UIs:
 
 1. In `/stream-server-admin`, create (or reuse) an **application** under `/stream-server-admin/applications` and assign it the stream servers that should serve it — set each server's **country** (`/stream-server-admin/stream-servers` → edit country) so per-country pools resolve correctly.
 2. Mint an `aak_` **application API key** for that application at `/stream-server-admin/api-keys` and copy the secret (shown once).

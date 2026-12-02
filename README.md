@@ -49,31 +49,52 @@ in the backend's two admin portals before media can flow. Both portals ship
 with seeded credentials `admin@admin.com` / `admin` — change them on any real
 deployment.
 
-Start the backend first (`cd backend && mix setup && dotenv -e .env mix phx.server`),
-then work through the steps below.
+Start the backend first (`cd backend && mix setup`), then run the four
+`mix init.*` tasks below in order — each prints the values the next one needs
+(every task also accepts `--output-format json` for scripting). For a local
+deployment, `backend/init.sh` runs the whole sequence in one shot — it chains
+the outputs, starts `mix phx.server` for the last step, and can write the
+`ssak_` secret to a file (`./init.sh --ssak-file ../stream_server/ssak_key`;
+see `./init.sh --help`):
 
-### 1. Stream server admin portal (`/stream-server-admin`)
+```bash
+cd backend
 
-Sign in at <http://localhost:4000/stream-server-admin/log-in>.
+# 1. Portal application + aak_ API key — prints application_id and the secret
+dotenv -e .env mix init.stream_server_admin.application [--name NAME]
 
-1. **Create an application** at <http://localhost:4000/stream-server-admin/applications> — copy its UUID, it is needed again in step 2.
-2. **Create an application API key** (`aak_` secret) at <http://localhost:4000/stream-server-admin/api-keys> — copy the secret; it is shown only once. The backend uses it to call the portal's `connection-info` API.
-3. **Register the stream server** at <http://localhost:4000/stream-server-admin/stream-servers> — set its host, the SHA-256 `cert_hash` of its TLS certificate (see [stream_server/README.md](stream_server/README.md) for how to compute it), and a country code (e.g. `us`) so per-country server pools resolve.
-4. **Assign the application to the stream server** — from the stream server's assign action (`/stream-server-admin/stream-servers/:id/assign`) or the application's `/applications/stream-servers` page. A server can only fetch public keys for applications it is assigned to.
-5. **Create a stream server API key** (`ssak_` secret) at <http://localhost:4000/stream-server-admin/stream-servers/api-keys> — this authenticates the stream server itself when it fetches public keys from the portal. Save the secret to `stream_server/ssak_key` (see `stream_server/ssak_key.example` for the format); that file is what `STREAM_ADMIN_API_KEY_FILE` points at in the stream server's `.env`.
-6. **Add a stream server public key** at <http://localhost:4000/stream-server-admin/applications/stream-server-public-keys> — paste the **public** half of the signing key pair created in the admin portal (step 2.3 below), with the same algorithm. The record's own UUID is the `public_key_id` the stream server later passes when fetching it — so it must be copied into the signing key's `key_id` (step 2.3).
+# 2. Admin-portal self app — same UUID, enabled aak_ key, generated signing key
+dotenv -e .env mix init.admin.stream_service --app-id <application_id> \
+    --api-key <aak_...> [--host http://localhost:4000] [--algorithm RS256]
 
-### 2. Admin portal (`/admin`)
+# 3. Stream server + app assignment + ssak_ key — prints server id and secret
+dotenv -e .env mix init.stream_server_admin.stream_server --app-id <application_id> \
+    [--host localhost:4443] [--country us] [--cert-hash <sha256>]
 
-Sign in at <http://127.0.0.1:4000/admin/log-in>.
+# 4. Publish + enable the signing key — the ONLY step needing phx.server
+#    running and reachable at the app host
+dotenv -e .env mix phx.server        # keep it running in another terminal
+dotenv -e .env mix init.admin.signing_key [--host http://localhost:4000]
+```
 
-1. **Create a stream service app** at <http://127.0.0.1:4000/admin/stream-service/apps> — use the **same UUID** as the portal application from step 1.1 and this deployment's base URL as its host (e.g. `http://localhost:4000`). Enable it and mark it **`self`** via its per-row toggle — the self app's host + API key is what the backend uses to resolve stream servers for shared-link conferences.
-2. **Add an API key** at <http://127.0.0.1:4000/admin/stream-service/apps/api-keys> — paste the `aak_` secret from step 1.2. At most one API key may be enabled per app.
-3. **Add a signing key** at <http://127.0.0.1:4000/admin/stream-service/apps/signing-keys> — generate or paste a key pair (e.g. RS256); the private key is stored encrypted and signs the stream-server JWTs (`kid` = `<application_id>/<key_id>`). Then:
-   - create the portal public-key record from its public key (step 1.6 above);
-   - set the signing key's **`key_id` to that record's UUID** and enable the key — a key without `key_id` stays disabled because a JWT without a `kid` is unverifiable.
+- The `aak_` and `ssak_` secrets are printed **once** and never stored — save
+  them. The `ssak_` value goes into `stream_server/ssak_key` (see
+  `stream_server/ssak_key.example`); that file is what
+  `STREAM_ADMIN_API_KEY_FILE` points at in the stream server's `.env`.
+- `--cert-hash` (task 3) is the SHA-256 hash of the stream server's TLS
+  certificate — needed when it uses a self-signed cert (see
+  [stream_server/README.md](stream_server/README.md) for how to compute it).
+  `--country` is the ISO alpha-2 code used for per-country server pools.
+- `--host` (tasks 2 and 4) is this deployment's base URL — the address where
+  this backend is reachable. Task 4 updates the stored host when it differs.
+- Re-runs create fresh records — these tasks are run-once bootstrap; a task-3
+  rerun with the same `--host` fails on the unique host constraint.
+- The same records can also be managed by hand in the two portal UIs:
+  `/stream-server-admin` (applications, `aak_`/`ssak_` keys, stream servers,
+  public keys) and `/admin/stream-service` (apps, keys, signing keys) — see
+  [backend/README.md](backend/README.md).
 
-### 3. Stream server
+### Stream server
 
 ```bash
 cd stream_server
@@ -89,7 +110,7 @@ dotenv -e .env iex -S mix        # listens on HOST:PORT (default 4433, UDP/QUIC)
 The `ssak_` secret lives in `stream_server/ssak_key`; the file is re-read every
 ~10s, so rotating the key is just rewriting it — no restart needed.
 
-### 4. Frontend
+### Frontend
 
 ```bash
 cd frontend
