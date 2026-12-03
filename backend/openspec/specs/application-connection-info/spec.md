@@ -80,9 +80,9 @@ only when the selected server has one stored.
 
 The request body SHALL be a JSON object with a `keys` list of 1 to 4
 entries. Each entry SHALL carry a non-empty string `key` and a
-`country_code` ISO 3166-1 alpha-2 code matched case-insensitively and
-normalized to the stored lowercase `country` format. Requests
-violating these rules SHALL be rejected with 400.
+`country_code` — either an ISO 3166-1 alpha-2 code or the wildcard
+`"any"` — matched case-insensitively and normalized to lowercase.
+Requests violating these rules SHALL be rejected with 400.
 
 #### Scenario: Missing keys
 
@@ -99,7 +99,7 @@ violating these rules SHALL be rejected with 400.
 #### Scenario: Missing or malformed fields
 
 - **WHEN** an entry lacks `key` or `country_code`, `key` is empty, or
-  `country_code` is not an alpha-2 code
+  `country_code` is neither an alpha-2 code nor `"any"`
 - **THEN** the response is 400
 
 #### Scenario: Case-insensitive country
@@ -107,6 +107,12 @@ violating these rules SHALL be rejected with 400.
 - **WHEN** an entry's `country_code` is `"US"` or `"De"`
 - **THEN** it is accepted and resolved as the normalized `"us"` / `"de"`
   code
+
+#### Scenario: Case-insensitive wildcard
+
+- **WHEN** an entry's `country_code` is `"ANY"` or `"Any"`
+- **THEN** it is accepted and resolved as the normalized `"any"`
+  wildcard
 
 ### Requirement: Same key and country converge on one server
 
@@ -149,3 +155,30 @@ always produce the same server.
 - **WHEN** entries carry different `key` values for the same country
   whose assigned pool has more than one server
 - **THEN** different keys may resolve to different servers
+
+### Requirement: Wildcard country resolves against the full assigned pool
+
+A `country_code` of `"any"` SHALL resolve the entry against every stream
+server assigned to the application — all countries plus servers with no
+`country` set — using the same rendezvous selection per `key`. `"any"`
+SHALL be unsatisfiable only when the application has no assigned stream
+servers at all.
+
+#### Scenario: Resolves from the whole assigned pool
+
+- **WHEN** the application has assigned servers across multiple
+  countries and an entry carries `country_code` `"any"`
+- **THEN** the entry resolves to one server drawn from the entire
+  assigned pool and echoes `country_code` `"any"`
+
+#### Scenario: Servers without a country participate
+
+- **WHEN** an assigned server has no `country` set and it is the only
+  assigned server
+- **THEN** an `"any"` entry resolves to that server
+
+#### Scenario: Wildcard unsatisfiable only with no assigned servers
+
+- **WHEN** the application has no assigned stream servers and an entry
+  carries `country_code` `"any"`
+- **THEN** the response is 422 and the error body names `"any"`
