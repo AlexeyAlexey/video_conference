@@ -1,7 +1,6 @@
 defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentialsTest do
   use VideoConference.DataCase
 
-  import Plug.Conn
   import VideoConference.AccountsFixtures
   import VideoConference.TelephoneSwitchboard.SharedLinksFixtures
   import VideoConference.StreamServiceFixtures
@@ -10,75 +9,6 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
   alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
   alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
   alias VideoConference.TelephoneSwitchboard.SharedLinks
-
-  defp stub_remote(plug) do
-    Application.put_env(:video_conference, :stream_service_rest_api, plug: plug)
-
-    on_exit(fn ->
-      Application.delete_env(:video_conference, :stream_service_rest_api)
-    end)
-  end
-
-  # Registers a self stream service app with an enabled API key — the
-  # credential `provide_credentials` resolves for remote calls — and an
-  # enabled published signing key backed by a real key pair, the signer
-  # of issued auth tokens. Returns `{app, signing_key}`.
-  defp self_app_fixture do
-    app = enabled_app_fixture(%{"host" => "https://self.example.com"})
-    api_key_fixture(app, %{"api_key" => "aak_self_secret"})
-    {:ok, _} = StreamService.mark_app_self(app)
-    {app, real_signing_key_fixture(app)}
-  end
-
-  defp real_signing_key_fixture(app, attrs \\ %{}) do
-    {public_pem, private_pem} = StreamService.generate_key_pair("RS256")
-
-    signing_key_fixture(
-      app,
-      Map.merge(%{"public_key" => public_pem, "private_key" => private_pem}, attrs)
-    )
-  end
-
-  # Stubs the remote connection-info endpoint. `responder` receives the
-  # request's "keys" list and returns `{status, body}`.
-  defp stub_connection_info(responder) do
-    stub_remote(fn conn ->
-      {:ok, raw_body, conn} = read_body(conn)
-
-      send(
-        self(),
-        {:remote_request,
-         %{
-           method: conn.method,
-           request_path: conn.request_path,
-           x_api_key: get_req_header(conn, "x-api-key"),
-           body: Jason.decode!(raw_body)
-         }}
-      )
-
-      {status, body} = responder.(Jason.decode!(raw_body)["keys"])
-
-      conn
-      |> put_resp_content_type("application/json")
-      |> send_resp(status, body)
-    end)
-  end
-
-  # Answers one resolved entry per requested key — `url` names a
-  # per-key server so tests can assert per-type mapping.
-  defp connection_info_response(keys, cert_hash \\ "hash") do
-    {200,
-     Jason.encode!(
-       for key <- keys do
-         %{
-           "key" => key["key"],
-           "country_code" => key["country_code"],
-           "url" => "https://#{key["key"]}.stream.example.com",
-           "cert_hash" => cert_hash
-         }
-       end
-     )}
-  end
 
   describe "connection_credentials/1" do
     test "returns connection credentials for shared link without password" do

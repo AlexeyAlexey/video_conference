@@ -9,7 +9,7 @@ defmodule VideoConference.AdminPortal.StreamServiceTest do
   alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
   alias VideoConference.AdminPortal.StreamService.KeyEncryption
 
-  import VideoConference.StreamServiceFixtures
+  import VideoConference.StreamServiceFixtures, except: [stub_remote: 1]
 
   defp stub_remote(plug) do
     Application.put_env(:video_conference, :stream_service_rest_api, plug: plug)

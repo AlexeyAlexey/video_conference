@@ -8,6 +8,10 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCalls do
   import Ecto.Query, warn: false
   alias VideoConference.Repo
 
+  require Logger
+
+  alias VideoConference.AdminPortal.StreamService
+  alias VideoConference.AdminPortal.StreamService.RestAPI
   alias VideoConference.TelephoneSwitchboard.PhoneCalls.{PhoneCall, PhoneCallParticipant}
   alias VideoConference.TelephoneSwitchboard.ConnectionCredentials
 
@@ -15,7 +19,7 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCalls do
     called_at = Map.get(attrs, :called_at, DateTime.utc_now())
 
     Repo.transaction(fn ->
-      with {:ok, phone_call} <- insert_call(called_at),
+      with {:ok, phone_call} <- insert_call(called_at, attrs),
            {:ok, _participants} <- insert_participants(phone_call, attrs) do
         phone_call
       else
@@ -31,9 +35,9 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCalls do
     |> Repo.all()
   end
 
-  defp insert_call(called_at) do
+  defp insert_call(called_at, attrs) do
     %PhoneCall{}
-    |> PhoneCall.changeset(%{called_at: called_at})
+    |> PhoneCall.changeset(Map.merge(Map.take(attrs, [:country]), %{called_at: called_at}))
     |> Repo.insert()
   end
 
@@ -97,28 +101,114 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCalls do
              is_list(stream_types) and
              direction in @directions do
     with :ok <- check_if_not_call_himself(from, to),
-         {:ok, phone_call} <- fetch_or_create_call(direction, from, to) do
-      connection_cred =
-        Enum.reduce(stream_types, %{}, fn type, acc ->
-          {:ok, cred} =
-            ConnectionCredentials.for(
-              connection_type: "phone_call",
-              stream_type: type,
-              from_host_id: "local",
-              from: from,
-              to_host_id: "local",
-              to: to,
-              phone_call_id: phone_call.id,
-              called_at: unix_milli(phone_call.called_at),
-              direction: direction,
-              host: "local"
-            )
-
-          acc |> Map.merge(cred)
-        end)
-
-      {:ok, connection_cred}
+         {:ok, phone_call} <- fetch_or_create_call(direction, from, to),
+         {:ok, host, secret} <- self_credential(),
+         {:ok, signing_parameters} <- self_signing_parameters(),
+         {:ok, entries} <-
+           connection_info(host, secret, connection_info_keys(phone_call, stream_types)),
+         {:ok, credentials} <-
+           build_credentials(
+             entries,
+             phone_call,
+             from,
+             to,
+             direction,
+             stream_types,
+             signing_parameters
+           ) do
+      {:ok, credentials}
     end
+  end
+
+  defp connection_info_keys(%PhoneCall{} = phone_call, stream_types) do
+    for type <- stream_types,
+        do: %{key: "#{phone_call.id}/#{type}", country_code: phone_call.country}
+  end
+
+  defp self_credential do
+    case StreamService.self_credential() do
+      {:ok, host, secret} ->
+        {:ok, host, secret}
+
+      {:error, error} ->
+        Logger.error("Failed to resolve the self stream service credential: #{inspect(error)}")
+        {:error, :service_unavailable}
+    end
+  end
+
+  defp self_signing_parameters do
+    case StreamService.self_signing_parameters() do
+      {:ok, signing_parameters} ->
+        {:ok, signing_parameters}
+
+      {:error, error} ->
+        Logger.error("Failed to resolve the self app signing parameters: #{inspect(error)}")
+        {:error, :service_unavailable}
+    end
+  end
+
+  defp connection_info(host, secret, keys) do
+    case RestAPI.connection_info(host, secret, keys) do
+      {:ok, entries} when is_list(entries) ->
+        {:ok, entries}
+
+      {:error, 422, body} ->
+        {:error, remote_error_detail(body)}
+
+      error ->
+        Logger.error("Connection info request failed: #{inspect(error)}")
+        {:error, :service_unavailable}
+    end
+  end
+
+  defp remote_error_detail(%{"errors" => %{"detail" => detail}}) when is_binary(detail),
+    do: detail
+
+  defp remote_error_detail(_body), do: "No stream server available"
+
+  defp build_credentials(
+         entries,
+         %PhoneCall{} = phone_call,
+         from,
+         to,
+         direction,
+         stream_types,
+         signing_parameters
+       ) do
+    entries_by_key = Map.new(entries, fn entry -> {entry["key"], entry} end)
+
+    Enum.reduce_while(stream_types, {:ok, %{}}, fn type, {:ok, acc} ->
+      key = "#{phone_call.id}/#{type}"
+
+      case entries_by_key[key] do
+        %{"url" => url} = entry when is_binary(url) ->
+          case ConnectionCredentials.for(
+                 connection_type: "phone_call",
+                 stream_type: type,
+                 from_host_id: "local",
+                 from: from,
+                 to_host_id: "local",
+                 to: to,
+                 phone_call_id: phone_call.id,
+                 called_at: unix_milli(phone_call.called_at),
+                 direction: direction,
+                 host: "local",
+                 uri: url,
+                 cert_hash: entry["cert_hash"],
+                 signing_parameters: signing_parameters
+               ) do
+            {:ok, cred} -> {:cont, {:ok, Map.merge(acc, cred)}}
+            {:error, error} -> {:halt, {:error, error}}
+          end
+
+        entry ->
+          Logger.error(
+            "Connection info entry for #{inspect(key)} is missing or malformed: #{inspect(entry)}"
+          )
+
+          {:halt, {:error, :service_unavailable}}
+      end
+    end)
   end
 
   defp fetch_or_create_call("outcome", from, to) do

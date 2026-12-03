@@ -1,12 +1,7 @@
 defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
   @stream_type ["video", "audio", "event"]
 
-  alias VideoConference.TelephoneSwitchboard.HostPublicKey
   alias VideoConference.TelephoneSwitchboard.AuthToken
-
-  def get_public_key_by_host(host) when is_binary(host) do
-    HostPublicKey.fetch(host)
-  end
 
   def for(
         connection_type: "conference" = connection_type,
@@ -46,10 +41,13 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
         phone_call_id: phone_call_id,
         called_at: called_at,
         direction: direction,
-        host: host
+        host: host,
+        uri: uri,
+        cert_hash: cert_hash,
+        signing_parameters: signing_parameters
       )
       when stream_type in @stream_type and is_binary(host) and is_integer(from) and is_integer(to) and
-             is_integer(called_at) do
+             is_integer(called_at) and is_binary(uri) do
     participant_id = if direction == "outcome", do: from, else: to
 
     token_params = %{
@@ -70,31 +68,12 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
       }
     }
 
-    case stream_type do
-      "video" ->
-        {:ok,
-         %{
-           "switchboard_video_uri" => video_uri(token_params),
-           "switchboard_video_server_cert_hash" => stream_server_hash()
-         }}
-
-      "audio" ->
-        {:ok,
-         %{
-           "switchboard_audio_uri" => audio_uri(token_params),
-           "switchboard_audio_server_cert_hash" => stream_server_hash()
-         }}
-
-      "event" ->
-        {:ok,
-         %{
-           "switchboard_event_uri" => event_uri(token_params),
-           "switchboard_event_server_cert_hash" => stream_server_hash()
-         }}
-
-      _ ->
-        {:error, "Invalid stream type"}
-    end
+    {:ok,
+     %{
+       "switchboard_#{stream_type}_uri" =>
+         "#{uri}/#{stream_type}?auth_token=#{switchboard_auth_token(token_params, signing_parameters)}",
+       "switchboard_#{stream_type}_server_cert_hash" => cert_hash
+     }}
   end
 
   def for(
@@ -110,11 +89,6 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
     {:error, "stream_type_format_is_wrong"}
   end
 
-  defp switchboard_auth_token(params) when is_map(params) do
-    {:ok, auth_token} = AuthToken.generate_token(params)
-    auth_token
-  end
-
   defp switchboard_auth_token(
          params,
          %{application_id: _, key_id: _, private_key: _, algorithm: _} = signing_parameters
@@ -123,26 +97,4 @@ defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
     {:ok, auth_token} = AuthToken.generate_token(params, signing_parameters)
     auth_token
   end
-
-  defp video_uri(token_params) do
-    "#{uri()}/video?auth_token=#{switchboard_auth_token(token_params)}"
-  end
-
-  defp audio_uri(token_params) do
-    "#{uri()}/audio?auth_token=#{switchboard_auth_token(token_params)}"
-  end
-
-  defp event_uri(token_params) do
-    "#{uri()}/event?auth_token=#{switchboard_auth_token(token_params)}"
-  end
-
-  defp uri, do: "https://#{host()}:#{port()}"
-
-  defp host, do: Application.get_env(:video_conference, :stream_server) |> Keyword.get(:host)
-  defp port, do: Application.get_env(:video_conference, :stream_server) |> Keyword.get(:port)
-
-  defp stream_server_hash,
-    do:
-      Application.get_env(:video_conference, :stream_server)
-      |> Keyword.get(:cert_hash)
 end

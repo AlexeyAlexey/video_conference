@@ -6,20 +6,6 @@ defmodule VideoConference.TelephoneSwitchboard.AuthToken do
   #   |> add_claim("from", nil, &(&1 != nil))
   # end
 
-  def generate_token(params) do
-    {:ok, claims} =
-      generate_claims(params)
-
-    encode_and_sign(claims, private_signer())
-    |> case do
-      {:ok, jwt, _claims} ->
-        {:ok, jwt}
-
-      error ->
-        error
-    end
-  end
-
   def generate_token(
         params,
         %{
@@ -46,12 +32,6 @@ defmodule VideoConference.TelephoneSwitchboard.AuthToken do
     verify_and_validate(jwt, public_signer(algorithm, public_key))
   end
 
-  defp private_signer do
-    Joken.Signer.create("RS256", %{
-      "pem" => private_key()
-    })
-  end
-
   defp private_signer(algorithm, private_key, kid) do
     Joken.Signer.create(algorithm, %{"pem" => private_key}, %{"kid" => kid})
   end
@@ -60,10 +40,5 @@ defmodule VideoConference.TelephoneSwitchboard.AuthToken do
     Joken.Signer.create(algorithm, %{
       "pem" => public_key
     })
-  end
-
-  defp private_key do
-    Application.get_env(:video_conference, :telephone_switchboard)
-    |> Keyword.get(:private_key)
   end
 end

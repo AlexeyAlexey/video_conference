@@ -20,10 +20,6 @@ if System.get_env("PHX_SERVER") do
   config :video_conference, VideoConferenceWeb.Endpoint, server: true
 end
 
-http3_server_host = System.get_env("HTTP3_SERVER_HOST")
-http3_server_port = String.to_integer(System.get_env("HTTP3_SERVER_PORT") || "4433")
-http3_server_cert_hash = System.get_env("HTTP3_SERVER_CERT_HASH")
-
 if config_env() == :prod do
   # database_url =
   #   System.get_env("DATABASE_URL") ||
@@ -59,12 +55,6 @@ if config_env() == :prod do
       raise """
       environment variable JWT_SECRET is missing.
       You can generate one by calling: mix phx.gen.secret
-      """
-
-  telephone_switchboard_private_key =
-    System.get_env("TELEPHONE_SWITCHBOARD_PRIVET_KEY") ||
-      raise """
-      environment variable TELEPHONE_SWITCHBOARD_PRIVET_KEY is missing.
       """
 
   host = System.get_env("PHX_HOST") || "example.com"
@@ -117,14 +107,6 @@ if config_env() == :prod do
   config :video_conference, VideoConference.StreamServerAdminPortal.Repo,
     database: System.get_env("STREAM_SERVER_ADMIN_DATABASE_PATH"),
     pool_size: 3
-
-  config :video_conference, :telephone_switchboard, private_key: telephone_switchboard_private_key
-
-  config :video_conference, :stream_server,
-    schema: "https",
-    host: http3_server_host,
-    port: http3_server_port,
-    cert_hash: http3_server_cert_hash
 
   config :video_conference, :stream_server_keys,
     encryption_secret:
@@ -186,12 +168,6 @@ if config_env() == :prod do
 end
 
 if config_env() == :dev do
-  config :video_conference, :stream_server,
-    schema: "https",
-    host: http3_server_host,
-    port: http3_server_port,
-    cert_hash: http3_server_cert_hash
-
   config :video_conference, :stream_server_keys,
     encryption_secret: System.get_env("SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY")
 end

@@ -2,7 +2,9 @@ defmodule Mix.Tasks.Init.Admin.SigningKeyTest do
   use VideoConference.DataCase, async: false
 
   import Plug.Conn
-  import VideoConference.StreamServiceFixtures
+
+  import VideoConference.StreamServiceFixtures,
+    except: [self_app_fixture: 0, self_app_fixture: 1, stub_remote: 1]
 
   alias VideoConference.AdminPortal.StreamService
 

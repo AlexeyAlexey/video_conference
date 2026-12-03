@@ -11,8 +11,6 @@ defmodule VideoConferenceWeb.Router do
     plug :protect_from_forgery
     plug :put_secure_browser_headers
     plug :put_user_token
-    plug :put_http3_server_cert_hash
-    plug :put_http3_server_host_and_port
   end
 
   pipeline :api do
@@ -87,15 +85,6 @@ defmodule VideoConferenceWeb.Router do
 
   defp put_user_token(conn, _) do
     assign(conn, :user_token, Ecto.UUID.generate())
-  end
-
-  defp put_http3_server_cert_hash(conn, _) do
-    assign(conn, :http3_server_cert_hash, System.get_env("HTTP3_SERVER_CERT_HASH"))
-  end
-
-  defp put_http3_server_host_and_port(conn, _) do
-    assign(conn, :http3_server_host, System.get_env("HTTP3_SERVER_HOST"))
-    |> assign(:http3_server_port, System.get_env("HTTP3_SERVER_PORT"))
   end
 
   ## Authentication routes

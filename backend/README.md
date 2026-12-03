@@ -54,10 +54,6 @@ Copy `.env.example` to `.env` and `.env.test.example` to `.env.test`, then adjus
 | `SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY` | Secret used to encrypt stored stream server private keys (generate with `mix phx.gen.secret`) |
 | `SECRET_KEY_BASE` | Phoenix secret (64+ chars, generate with `mix phx.gen.secret`) |
 | `JWT_SECRET` | Secret used by Joken for auth tokens |
-| `TELEPHONE_SWITCHBOARD_PRIVET_KEY` | RSA private key (PEM) used to sign stream-server auth tokens |
-| `HTTP3_SERVER_HOST` | Stream server host (phone-call flow only — shared links resolve the server via the registry) |
-| `HTTP3_SERVER_PORT` | Stream server port (default `4433`, phone-call flow only) |
-| `HTTP3_SERVER_CERT_HASH` | SHA-256 hash of the stream server certificate (phone-call flow only) — required when it uses a self-signed cert |
 | `SSL_KEY_PATH` / `SSL_CERT_PATH` | TLS key/cert paths |
 
 ### Running
@@ -152,8 +148,6 @@ To do the same by hand in the portal UIs:
 
 If no app is marked `self` (or it has no enabled API key), shared-link credential requests fail with `503`. Remote `422` responses (e.g. no server in the resolved country) pass through as `422`.
 
-> **Note:** the `HTTP3_SERVER_HOST` / `HTTP3_SERVER_PORT` / `HTTP3_SERVER_CERT_HASH` environment variables are now used **only** by the phone-call flow. Shared-link conference connections get their server from the registry as described above.
-
 ## Docker
 
 ### Build
@@ -190,18 +184,14 @@ docker run --name video_conference \
   -e PORT=4040 \
   -e JWT_SECRET="xxxxxxxxxxxxxxxxx" \
   -e SECRET_KEY_BASE="xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \
-  -e HTTP3_SERVER_HOST=localhost \
-  -e HTTP3_SERVER_PORT=4433 \
   -e SSL_KEY_PATH=/app/certs/server.key \
   -e SSL_CERT_PATH=/app/certs/server.crt \
-  -e HTTP3_SERVER_CERT_HASH=380f661e9e24c0b9bcb2d760302e8290417fafa3227cb967f41ddd5a7a9ac5bb \
   video_conference
 ```
 
 Notes:
 
 - `SECRET_KEY_BASE` must be 64 characters long (`mix phx.gen.secret`)
-- `HTTP3_SERVER_CERT_HASH` is required if a self-signed certificate is used
 
 ### Moving an image to another machine
 
@@ -300,11 +290,8 @@ PHX_HOST="your IP"
 PORT=4040
 JWT_SECRET="generate_a_random_secret"
 SECRET_KEY_BASE="generate_with_mix_phx_gen_secret"
-HTTP3_SERVER_HOST="http3 server IP"
-HTTP3_SERVER_PORT=4433
 SSL_KEY_PATH=/home/certs/server.key
 SSL_CERT_PATH=/home/certs/server.crt
-HTTP3_SERVER_CERT_HASH=your_stream_server_cert_sha256_hash
 ```
 
 Set ownership and permissions:
@@ -342,23 +329,6 @@ openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout serv
   -subj "/CN=localhost" \
   -addext "subjectAltName=DNS:localhost,IP:127.0.0.1,IP:10.42.0.1"
 ```
-
-If a self-signed certificate is used, its SHA-256 hash is required for the `HTTP3_SERVER_CERT_HASH` variable:
-
-```bash
-openssl x509 -in server.crt -outform DER | openssl dgst -sha256 -hex
-```
-
-### Switchboard key pair
-
-The backend signs stream-server auth tokens (JWT, RS256) with an RSA key pair. Generate it with:
-
-```bash
-openssl genrsa -out private_key.pem 2048
-openssl rsa -in private_key.pem -outform PEM -pubout -out public_key.pem
-```
-
-Set `TELEPHONE_SWITCHBOARD_PRIVET_KEY` to the contents of `private_key.pem`.
 
 ## Logs
 

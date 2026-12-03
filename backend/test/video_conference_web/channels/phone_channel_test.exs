@@ -4,6 +4,7 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
   import VideoConference.CustomCase
   import VideoConference.AccountsFixtures
   import VideoConference.TelephoneSwitchboard.PhoneCallFixtures
+  import VideoConference.StreamServiceFixtures
 
   alias VideoConferenceWeb.PhoneSocket
   alias VideoConferenceWeb.PhoneChannel
@@ -76,6 +77,9 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
       create_phone_account(54321)
       to = 54321
 
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
       {:ok, socket} =
         connect(PhoneSocket, %{}, connect_info: %{auth_token: valid_auth_token(outcome_phone)})
 
@@ -104,6 +108,9 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
       from = 1234
       to = 54321
 
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
       calling_topic = "phone:#{to}"
 
       {:ok, socket} =
@@ -122,6 +129,58 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
         payload: %{"from" => ^from}
       }
     end
+
+    test "replies service_unavailable when credential resolution fails" do
+      outcome_phone = create_phone_account(1234)
+      create_phone_account(54321)
+      to = 54321
+
+      {:ok, socket} =
+        connect(PhoneSocket, %{}, connect_info: %{auth_token: valid_auth_token(outcome_phone)})
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, PhoneChannel, "phone:#{1234}", %{})
+
+      ref = push(socket, "call", %{"to" => to})
+
+      assert_reply ref, :error, "service_unavailable"
+    end
+
+    test "replies the remote detail when resolution answers 422" do
+      outcome_phone = create_phone_account(1234)
+      create_phone_account(54321)
+      to = 54321
+
+      _self_app = self_app_fixture()
+
+      stub_connection_info(fn _keys ->
+        {422, ~s|{"errors":{"detail":"No stream server available"}}|}
+      end)
+
+      {:ok, socket} =
+        connect(PhoneSocket, %{}, connect_info: %{auth_token: valid_auth_token(outcome_phone)})
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, PhoneChannel, "phone:#{1234}", %{})
+
+      ref = push(socket, "call", %{"to" => to})
+
+      assert_reply ref, :error, "No stream server available"
+    end
+
+    test "replies error when calling yourself" do
+      outcome_phone = create_phone_account(1234)
+
+      {:ok, socket} =
+        connect(PhoneSocket, %{}, connect_info: %{auth_token: valid_auth_token(outcome_phone)})
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, PhoneChannel, "phone:#{1234}", %{})
+
+      ref = push(socket, "call", %{"to" => 1234})
+
+      assert_reply ref, :error, "You are trying to call yourself"
+    end
   end
 
   describe "income_call from local" do
@@ -130,6 +189,9 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
       destination_phone = create_phone_account(54321)
       from = 1234
       to = 54321
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
 
       create_phone_call(%{from: from, to: to, called_at: DateTime.utc_now()})
 
@@ -155,6 +217,46 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
       assert switchboard_audio_uri
       assert switchboard_video_server_cert_hash
       assert switchboard_video_uri
+    end
+
+    test "income_call replies service_unavailable when credential resolution fails" do
+      create_phone_account(1234)
+      destination_phone = create_phone_account(54321)
+      from = 1234
+      to = 54321
+
+      create_phone_call(%{from: from, to: to, called_at: DateTime.utc_now()})
+
+      {:ok, socket} =
+        connect(PhoneSocket, %{},
+          connect_info: %{auth_token: valid_auth_token(destination_phone)}
+        )
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, PhoneChannel, "phone:#{to}", %{})
+
+      ref = push(socket, "income_call", %{"from" => from})
+
+      assert_reply ref, :error, "service_unavailable"
+    end
+
+    test "income_call replies call_not_found when there is no pending call" do
+      create_phone_account(1234)
+      destination_phone = create_phone_account(54321)
+      from = 1234
+      to = 54321
+
+      {:ok, socket} =
+        connect(PhoneSocket, %{},
+          connect_info: %{auth_token: valid_auth_token(destination_phone)}
+        )
+
+      {:ok, _, socket} =
+        subscribe_and_join(socket, PhoneChannel, "phone:#{to}", %{})
+
+      ref = push(socket, "income_call", %{"from" => from})
+
+      assert_reply ref, :error, "call_not_found"
     end
   end
 end

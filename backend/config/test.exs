@@ -57,15 +57,6 @@ config :phoenix_live_view,
 
 config :joken, default_signer: System.get_env("JWT_SECRET")
 
-config :video_conference, :telephone_switchboard,
-  private_key: System.get_env("TELEPHONE_SWITCHBOARD_PRIVET_KEY")
-
-config :video_conference, :stream_server,
-  schema: "https",
-  host: System.get_env("HTTP3_SERVER_HOST"),
-  port: String.to_integer(System.get_env("HTTP3_SERVER_PORT") || "4433"),
-  cert_hash: System.get_env("HTTP3_SERVER_CERT_HASH")
-
 config :video_conference, :stream_server_keys,
   encryption_secret:
     System.get_env("SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY") ||

@@ -3,26 +3,6 @@ defmodule VideoConference.TelephoneSwitchboard.AuthTokenTest do
 
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.TelephoneSwitchboard.AuthToken
-  alias VideoConference.TelephoneSwitchboard.ConnectionCredentials
-
-  test "generate token and verify_token" do
-    assert {:ok, token} =
-             AuthToken.generate_token(%{"from" => 1234})
-
-    {:ok, public_key} = ConnectionCredentials.get_public_key_by_host("local")
-
-    assert {:ok,
-            %{
-              "aud" => "Joken",
-              "exp" => _,
-              "from" => 1234,
-              "iat" => _,
-              "iss" => "Joken",
-              "jti" => _,
-              "nbf" => _
-            }} =
-             AuthToken.verify_token(token, public_key)
-  end
 
   describe "generate_token/2" do
     for algorithm <- ["RS256", "ES256"] do

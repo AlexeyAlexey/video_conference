@@ -4,7 +4,15 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
   import VideoConference.AccountsFixtures
   import VideoConference.CustomCase
   import VideoConference.TelephoneSwitchboard.SharedLinksFixtures
-  import VideoConference.StreamServiceFixtures
+
+  import VideoConference.StreamServiceFixtures,
+    except: [
+      self_app_fixture: 0,
+      stub_remote: 1,
+      stub_connection_info: 1,
+      connection_info_response: 1,
+      connection_info_response: 2
+    ]
 
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper

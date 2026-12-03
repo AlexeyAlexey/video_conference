@@ -4,7 +4,7 @@ defmodule VideoConferenceWeb.AdminPortal.StreamServiceSigningKeysLiveTest do
   import Phoenix.LiveViewTest
   import Plug.Conn
   import VideoConference.AdminPortalFixtures
-  import VideoConference.StreamServiceFixtures
+  import VideoConference.StreamServiceFixtures, except: [stub_remote: 1]
 
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey

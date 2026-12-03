@@ -45,6 +45,12 @@ defmodule VideoConferenceWeb.PhoneChannel do
 
       {:error, "You are trying to call yourself" = error} ->
         {:reply, {:error, error}, socket}
+
+      {:error, detail} when is_binary(detail) ->
+        {:reply, {:error, detail}, socket}
+
+      {:error, _} ->
+        {:reply, {:error, "service_unavailable"}, socket}
     end
   end
 
@@ -79,6 +85,12 @@ defmodule VideoConferenceWeb.PhoneChannel do
 
       {:error, "call_not_found" = error} ->
         {:reply, {:error, error}, socket}
+
+      {:error, detail} when is_binary(detail) ->
+        {:reply, {:error, detail}, socket}
+
+      {:error, _} ->
+        {:reply, {:error, "service_unavailable"}, socket}
     end
   end
 
