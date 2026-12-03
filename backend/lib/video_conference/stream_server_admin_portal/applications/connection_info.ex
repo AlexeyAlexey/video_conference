@@ -3,7 +3,8 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.ConnectionInfo do
   Resolves an application's stream server connection info — the `url`
   (`"https://" <> host`) and `cert_hash` (when stored) of the stream
   server rendezvous-selected per `key` over the application's assigned
-  pool in the entry's country, via `Applications.stream_servers/1`.
+  pool in the entry's country — or, for the `"any"` wildcard, over the
+  whole assigned pool — via `Applications.stream_servers/1`.
   """
 
   alias VideoConference.StreamServerAdminPortal.Applications
@@ -15,20 +16,25 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.ConnectionInfo do
   or string-keyed maps) — to a list of `%{key:, country_code:, url:,
   cert_hash?:}` entries, one per requested entry in request order.
   Country codes are normalized to the stored lowercase format, so
-  `"US"` resolves as `"us"`.
+  `"US"` resolves as `"us"` and `"ANY"` as `"any"`.
 
   Each entry's server is selected statelessly by rendezvous (HRW)
-  hashing `key <> ":" <> server.id` over the entry's country pool and
-  taking the highest-ranked server — the same `(application, key,
-  country, pool)` always yields the same server, and `load` does not
+  hashing `key <> ":" <> server.id` over the entry's country pool —
+  or, for the `"any"` wildcard, over every stream server assigned to
+  the application including servers without a `country` — and taking
+  the highest-ranked server; the same `(application, key, country,
+  pool)` always yields the same server, and `load` does not
   participate.
 
   Every entry's `key` must be a non-empty string and `country_code`
-  an ISO alpha-2 code (matched case-insensitively); a malformed entry
-  returns `{:error, :invalid_keys}`.
+  an ISO alpha-2 code or the `"any"` wildcard (matched
+  case-insensitively); a malformed entry returns
+  `{:error, :invalid_keys}`.
 
   Returns `{:error, :unprocessable_entity, codes}` naming the unique
-  normalized codes whose country has no assigned server.
+  normalized codes whose country has no assigned server. `"any"` is
+  unsatisfiable only when the application has no assigned servers at
+  all.
   """
   def execute(application_id: application_id, keys: keys) when is_list(keys) do
     with {:ok, entries} <- convert(keys),
@@ -61,7 +67,8 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.ConnectionInfo do
 
   defp valid_entry?(%{key: key, country_code: country_code})
        when is_binary(key) and is_binary(country_code) do
-    key != "" and Regex.match?(@country_code_pattern, country_code)
+    key != "" and
+      (country_code == "any" or Regex.match?(@country_code_pattern, country_code))
   end
 
   defp valid_entry?(_entry), do: false
@@ -72,8 +79,9 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.ConnectionInfo do
     pools =
       Applications.stream_servers(
         application_id: application_id,
-        country_codes: codes
+        country_codes: pool_codes(codes)
       )
+      |> put_any_pool("any" in codes)
 
     unsatisfiable = for code <- codes, not Map.has_key?(pools, code), do: code
 
@@ -81,6 +89,20 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.ConnectionInfo do
       {:ok, Enum.map(entries, &connection_info(&1, pools[&1.country_code]))}
     else
       {:error, :unprocessable_entity, unsatisfiable}
+    end
+  end
+
+  # "any" resolves over the whole assigned pool, so it widens the fetch
+  # to every assigned server; the per-country groups still resolve the
+  # concrete codes.
+  defp pool_codes(codes), do: if("any" in codes, do: [], else: codes)
+
+  defp put_any_pool(pools, false), do: pools
+
+  defp put_any_pool(pools, true) do
+    case pools |> Map.values() |> List.flatten() do
+      [] -> pools
+      servers -> Map.put(pools, "any", servers)
     end
   end
 

@@ -105,6 +105,72 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
              ]
     end
 
+    test "resolves \"any\" entries from the whole assigned pool", %{conn: _conn} do
+      {application, secret} = application_with_secret()
+
+      servers = [
+        assigned_server(application, %{"country" => "de"}),
+        assigned_server(application, %{"country" => "us"}),
+        assigned_server(application, %{"name" => "no-country"})
+      ]
+
+      urls = servers |> Enum.map(&("https://" <> &1.host)) |> Enum.sort()
+
+      info =
+        Enum.flat_map(0..4, fn round ->
+          keys =
+            for i <- 1..4,
+                do: %{"key" => "key-#{round * 4 + i}", "country_code" => "any"}
+
+          json_response(request(build_conn(), secret, %{"keys" => keys}), 200)
+        end)
+
+      assert Enum.all?(info, &(&1["country_code"] == "any"))
+      assert info |> Enum.map(& &1["url"]) |> Enum.uniq() |> Enum.sort() == urls
+    end
+
+    test "resolves \"any\" to a server without a country", %{conn: conn} do
+      {application, secret} = application_with_secret()
+      server = assigned_server(application, %{"name" => "no-country"})
+
+      conn = request(conn, secret, %{"keys" => [%{"key" => "a", "country_code" => "any"}]})
+
+      assert json_response(conn, 200) == [
+               %{"key" => "a", "country_code" => "any", "url" => "https://" <> server.host}
+             ]
+    end
+
+    test "the \"any\" wildcard is case insensitive", %{conn: conn} do
+      {application, secret} = application_with_secret()
+      de = assigned_server(application, %{"country" => "de"})
+
+      conn =
+        request(conn, secret, %{
+          "keys" => [
+            %{"key" => "a", "country_code" => "ANY"},
+            %{"key" => "b", "country_code" => "Any"}
+          ]
+        })
+
+      assert json_response(conn, 200) == [
+               %{"key" => "a", "country_code" => "any", "url" => "https://" <> de.host},
+               %{"key" => "b", "country_code" => "any", "url" => "https://" <> de.host}
+             ]
+    end
+
+    test "returns 422 naming \"any\" when nothing is assigned", %{conn: conn} do
+      {_application, secret} = application_with_secret()
+
+      conn = request(conn, secret, %{"keys" => [%{"key" => "a", "country_code" => "any"}]})
+
+      assert json_response(conn, 422) == %{
+               "errors" => %{
+                 "detail" => "No stream server available",
+                 "country_codes" => ["any"]
+               }
+             }
+    end
+
     test "rejects a request without an X-API-Key header", %{conn: conn} do
       conn = post(conn, @path, %{"keys" => [%{"key" => "a", "country_code" => "de"}]})
 
@@ -159,7 +225,6 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
             %{"keys" => [%{"key" => 1, "country_code" => "de"}]},
             %{"keys" => [%{"key" => "a", "country_code" => 1}]},
             %{"keys" => [%{"key" => "a", "country_code" => nil}]},
-            %{"keys" => [%{"key" => "a", "country_code" => "any"}]},
             %{"keys" => [%{"key" => "a", "country_code" => "usa"}]},
             %{"keys" => [%{"key" => "a", "country_code" => "d"}]},
             %{"keys" => [%{"key" => "a", "country_code" => "d1"}]},

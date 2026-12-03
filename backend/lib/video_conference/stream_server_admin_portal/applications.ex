@@ -796,9 +796,10 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
   Resolves `keys` — a list of `%{key, country_code}` entries — to a
   list of connection info entries (`%{key:, country_code:, url:,
   cert_hash?:}`), one per requested entry in request order. Each
-  entry's server is rendezvous-selected over the application's
-  assigned pool in that entry's country. Delegates to
-  `ConnectionInfo.execute/1`.
+  entry's `country_code` is an ISO alpha-2 code or the `"any"`
+  wildcard; the server is rendezvous-selected over the application's
+  assigned pool in that entry's country — or over every assigned
+  server for `"any"`. Delegates to `ConnectionInfo.execute/1`.
   """
   def connection_info(application_id: application_id, keys: keys) do
     ConnectionInfo.execute(application_id: application_id, keys: keys)

@@ -181,6 +181,56 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.ConnectionInfoTes
       assert {:ok, [^first]} = connection_info(application, keys)
     end
 
+    test "\"any\" resolves entries against the whole assigned pool" do
+      application = application_fixture()
+
+      servers =
+        for attrs <- [%{"country" => "de"}, %{"country" => "us"}, %{}],
+            do: stream_server_fixture(attrs) |> assign(application)
+
+      urls = Enum.map(servers, &("https://" <> &1.host))
+
+      keys = for i <- 1..30, do: %{key: "key-#{i}", country_code: "any"}
+
+      assert {:ok, info} = connection_info(application, keys)
+
+      assert Enum.all?(info, &(&1.country_code == "any"))
+      assert info |> Enum.map(& &1.url) |> Enum.uniq() |> Enum.sort() == Enum.sort(urls)
+    end
+
+    test "\"any\" resolves to a server without a country" do
+      application = application_fixture()
+      server = stream_server_fixture() |> assign(application)
+
+      assert {:ok, [info]} =
+               connection_info(application, [%{key: "a", country_code: "any"}])
+
+      assert info == %{key: "a", country_code: "any", url: "https://" <> server.host}
+    end
+
+    test "\"any\" is matched case-insensitively" do
+      application = application_fixture()
+      de = %{"country" => "de"} |> stream_server_fixture() |> assign(application)
+
+      assert {:ok, info} =
+               connection_info(application, [
+                 %{key: "upper", country_code: "ANY"},
+                 %{key: "mixed", country_code: "Any"}
+               ])
+
+      assert info == [
+               %{key: "upper", country_code: "any", url: "https://" <> de.host},
+               %{key: "mixed", country_code: "any", url: "https://" <> de.host}
+             ]
+    end
+
+    test "\"any\" is unsatisfiable when nothing is assigned" do
+      application = application_fixture()
+
+      assert {:error, :unprocessable_entity, ["any"]} =
+               connection_info(application, [%{key: "a", country_code: "any"}])
+    end
+
     test "returns {:error, :unprocessable_entity, codes} for unsatisfiable countries" do
       application = application_fixture()
       _us = %{"country" => "us"} |> stream_server_fixture() |> assign(application)

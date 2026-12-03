@@ -28,7 +28,10 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
     * `keys` — required JSON list of `1..4` entries, each a
       `{"key", "country_code"}` object. `key` is a non-empty string,
       unique within the request; `country_code` is an ISO alpha-2
-      code, matched case-insensitively (`"US"` resolves as `"us"`).
+      code or the `"any"` wildcard, matched case-insensitively
+      (`"US"` resolves as `"us"`, `"ANY"` as `"any"`). `"any"`
+      resolves against every stream server assigned to the
+      application, including servers without a country.
 
   ## Response
 
