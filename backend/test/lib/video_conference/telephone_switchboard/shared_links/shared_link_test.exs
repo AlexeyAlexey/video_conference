@@ -50,4 +50,53 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.SharedLinkTest do
       assert SharedLink.password_required(%SharedLink{password_required: false}) == false
     end
   end
+
+  describe "country" do
+    test "is left unset when not provided" do
+      phone = create_phone_account(unique_phone())
+
+      shared_link =
+        create_shared_link(%{
+          "name" => "Test Link",
+          "link_id" => generate_shared_link_link_id(),
+          "phone_id" => phone.id,
+          "password_required" => false
+        })
+
+      assert shared_link.country == nil
+    end
+
+    test "stores a supported country" do
+      phone = create_phone_account(unique_phone())
+
+      shared_link =
+        create_shared_link(%{
+          "name" => "Test Link",
+          "link_id" => generate_shared_link_link_id(),
+          "phone_id" => phone.id,
+          "country" => "de",
+          "password_required" => false
+        })
+
+      assert shared_link.country == "de"
+    end
+
+    test "rejects unsupported countries" do
+      phone = create_phone_account(unique_phone())
+
+      for country <- ["any", "xx"] do
+        changeset =
+          SharedLink.changeset(%SharedLink{}, %{
+            "name" => "Test Link",
+            "link_id" => generate_shared_link_link_id(),
+            "phone_id" => phone.id,
+            "country" => country,
+            "password_required" => false
+          })
+
+        refute changeset.valid?
+        assert %{country: ["is invalid"]} = errors_on(changeset)
+      end
+    end
+  end
 end

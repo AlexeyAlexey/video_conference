@@ -3,10 +3,12 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink do
   import Ecto.Changeset
 
   alias VideoConference.Accounts.Phone
+  alias VideoConference.StreamServers.Countries
 
   schema "shared_links" do
     field :name, :string
     field :link_id, :string
+    field :country, :string
     field :password_required, :boolean
     field :password, :string, virtual: true, redact: true
     field :hashed_password, :string, redact: true
@@ -18,15 +20,17 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink do
 
   def changeset(%__MODULE__{} = shared_link, attrs, opts \\ []) do
     shared_link
-    |> cast(attrs, [:phone_id, :name, :link_id, :password_required, :password])
+    |> cast(attrs, [:phone_id, :name, :link_id, :country, :password_required, :password])
     |> validate_required([:phone_id])
+    |> validate_inclusion(:country, Countries.codes())
     |> validate_password(opts)
   end
 
   def generate_changeset(%__MODULE__{} = shared_link, attrs, opts \\ []) do
     shared_link
-    |> cast(attrs, [:phone_id, :name, :link_id, :password_required, :password])
+    |> cast(attrs, [:phone_id, :name, :link_id, :country, :password_required, :password])
     |> validate_required([:phone_id, :name, :link_id, :password_required])
+    |> validate_inclusion(:country, Countries.codes())
     |> validate_password(opts)
   end
 
@@ -98,4 +102,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink do
 
   def password_required(%__MODULE__{password_required: true}), do: true
   def password_required(%__MODULE__{password_required: false}), do: false
+
+  def country(%__MODULE__{country: country}) when is_nil(country), do: "any"
+  def country(%__MODULE__{country: country}), do: country
 end

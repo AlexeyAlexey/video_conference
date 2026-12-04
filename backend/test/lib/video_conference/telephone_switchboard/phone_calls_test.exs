@@ -69,14 +69,14 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
       assert %{host_id: 2, phone: 456} = Map.take(income, [:host_id, :phone])
     end
 
-    test "stores the default country when none is provided" do
+    test "leaves the country unset when none is provided" do
       attrs = %{
         from: 123,
         to: 456,
         called_at: DateTime.utc_now()
       }
 
-      assert {:ok, %PhoneCall{country: "us"}} = PhoneCalls.call_to(attrs)
+      assert {:ok, %PhoneCall{country: nil}} = PhoneCalls.call_to(attrs)
     end
 
     test "persists an explicit country" do
@@ -88,6 +88,20 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
       }
 
       assert {:ok, %PhoneCall{country: "de"}} = PhoneCalls.call_to(attrs)
+    end
+
+    test "rejects an unsupported country" do
+      for country <- ["any", "xx"] do
+        attrs = %{
+          from: 123,
+          to: 456,
+          country: country,
+          called_at: DateTime.utc_now()
+        }
+
+        assert {:error, %Ecto.Changeset{} = changeset} = PhoneCalls.call_to(attrs)
+        assert %{country: ["is invalid"]} = VideoConference.DataCase.errors_on(changeset)
+      end
     end
   end
 
@@ -166,8 +180,8 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
       assert request.x_api_key == ["aak_self_secret"]
 
       assert [
-               %{"key" => audio_key, "country_code" => "us"},
-               %{"key" => video_key, "country_code" => "us"}
+               %{"key" => audio_key, "country_code" => "any"},
+               %{"key" => video_key, "country_code" => "any"}
              ] = request.body["keys"]
 
       assert audio_key =~ ~r/^\d+\/audio$/

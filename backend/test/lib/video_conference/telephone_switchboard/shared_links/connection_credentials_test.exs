@@ -103,15 +103,49 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
                "keys" => [
                  %{
                    "key" => "#{shared_link.link_id}/video",
-                   "country_code" => "us"
+                   "country_code" => "any"
                  },
                  %{
                    "key" => "#{shared_link.link_id}/audio",
-                   "country_code" => "us"
+                   "country_code" => "any"
                  },
                  %{
                    "key" => "#{shared_link.link_id}/event",
-                   "country_code" => "us"
+                   "country_code" => "any"
+                 }
+               ]
+             }
+    end
+
+    test "resolves connection info for the link's stored country" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "country" => "de",
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      assert {:ok, _result} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video"]
+               )
+
+      assert_received {:remote_request, request}
+
+      assert request.body == %{
+               "keys" => [
+                 %{
+                   "key" => "#{shared_link.link_id}/video",
+                   "country_code" => "de"
                  }
                ]
              }

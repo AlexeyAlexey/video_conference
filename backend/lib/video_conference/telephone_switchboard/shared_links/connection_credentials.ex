@@ -55,10 +55,10 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
     end
   end
 
-  # The shared link's settings are the single source of the resolution
-  # country; link-level settings do not exist yet, so every link
-  # resolves "us". Swap this seam when link settings land.
-  defp link_country(%SharedLink{}), do: "us"
+  # The shared link's stored country is the single source of the
+  # resolution country; a link with no country set resolves the "any"
+  # wildcard over the whole assigned pool.
+  defp link_country(%SharedLink{} = shared_link), do: SharedLink.country(shared_link)
 
   defp self_credential do
     case StreamService.self_credential() do

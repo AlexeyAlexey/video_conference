@@ -122,7 +122,7 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCalls do
 
   defp connection_info_keys(%PhoneCall{} = phone_call, stream_types) do
     for type <- stream_types,
-        do: %{key: "#{phone_call.id}/#{type}", country_code: phone_call.country}
+        do: %{key: "#{phone_call.id}/#{type}", country_code: PhoneCall.country(phone_call)}
   end
 
   defp self_credential do

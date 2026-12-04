@@ -222,7 +222,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
       assert response["participant_id"]
     end
 
-    test "resolves connection info for the default us country per stream type", %{
+    test "resolves connection info for the any wildcard per stream type", %{
       conn: conn,
       phone: phone
     } do
@@ -252,9 +252,9 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
       assert request.x_api_key == ["aak_self_secret"]
 
       assert request.body_keys == [
-               %{"key" => "#{shared_link.link_id}/audio", "country_code" => "us"},
-               %{"key" => "#{shared_link.link_id}/video", "country_code" => "us"},
-               %{"key" => "#{shared_link.link_id}/event", "country_code" => "us"}
+               %{"key" => "#{shared_link.link_id}/audio", "country_code" => "any"},
+               %{"key" => "#{shared_link.link_id}/video", "country_code" => "any"},
+               %{"key" => "#{shared_link.link_id}/event", "country_code" => "any"}
              ]
     end
 
