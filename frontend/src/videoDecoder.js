@@ -83,6 +83,10 @@ export class VideoChunkDecoder {
     try {
       while (!this.circularQueue.isEmpty()) {
         const decodedChunk = this.circularQueue.dequeue();
+        if (decodedChunk === null) {
+          console.log('decodedChunk is null');
+          continue;
+        }
         this.healthCheckInputVideo.update();
         this.process(decodedChunk);
         await Promise.resolve();
