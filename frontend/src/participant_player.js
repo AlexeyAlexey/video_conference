@@ -105,7 +105,7 @@ export class ParticipantPlayer {
   }
 
   playAudio(videoChunk) {
-    if (this.isAudioDecoderReady = true) { this.audioDecoder.enqueue(videoChunk) }
+    if (this.isAudioDecoderReady === true) { this.audioDecoder.enqueue(videoChunk) }
 
   }
 }

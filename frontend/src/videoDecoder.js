@@ -1,4 +1,6 @@
 import { CircularQueue } from '@/circularQueue.js';
+import { HealthCheck } from '@/healthCheck.js';
+
 
 export class VideoChunkDecoder {
   constructor({ videoElement, writable, maxQueue = 50, lossRate = 0 }) {
@@ -12,6 +14,7 @@ export class VideoChunkDecoder {
     this.maxQueue = maxQueue;
     this.circularQueue = new CircularQueue(maxQueue);
     this.processing = false;
+    this.healthCheckInputVideo = new HealthCheck('VideoChunkDecoder input video stream');
 
   }
 
@@ -68,6 +71,7 @@ export class VideoChunkDecoder {
     try {
       while (!this.circularQueue.isEmpty()) {
         const decodedChunk = this.circularQueue.dequeue();
+        this.healthCheckInputVideo.update();
         this.process(decodedChunk);
         await Promise.resolve();
       }
