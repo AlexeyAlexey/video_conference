@@ -14,11 +14,13 @@ export class CircularQueue {
     return (this.rear + 1) % this.size === this.front;
   }
 
+  // Returns true when the write overwrote the oldest element (queue was full).
   enqueue(element) {
+    let overwritten = false;
     if (this.isFull()) {
-      // return;
-      // drop the rest if it is overloaded
-      this.front = 0;
+      // drop the oldest if it is overloaded
+      this.front = (this.front + 1) % this.size;
+      overwritten = true;
     }
 
     if (this.isEmpty()) {
@@ -28,6 +30,7 @@ export class CircularQueue {
     }
 
     this.items[this.rear] = element;
+    return overwritten;
   }
 
   dequeue() {

@@ -1,8 +1,15 @@
 import pcmPlayerProcessorUrl from './pcm-player-processor.js?&url'
 import { CircularQueue } from '@/circularQueue.js';
 
+// Queues encoded audio chunks and submits them to a WebCodecs AudioDecoder.
+//
+// Backpressure: when the decoder's internal queue (decodeQueueSize) reaches
+// maxDecodeQueue, chunks are skipped instead of submitted. Opus frames decode
+// independently, so no resync is needed - the next chunk under budget decodes
+// normally. droppedCount tracks skipped chunks since the last reset()
+// (observability only; nothing consumes it yet).
 export class AudioChunkDecoder {
-  constructor({ audioContext = null } = {}, maxQueue = 50) {
+  constructor({ audioContext = null, maxDecodeQueue = 20 } = {}, maxQueue = 50) {
     this.ctx = audioContext || null;
     this.node = null;
     this.decoder = null;
@@ -10,7 +17,9 @@ export class AudioChunkDecoder {
     this.configured = false;
     this.processing = false;
 
-    this.maxQueue = maxQueue;
+    this.maxQueue = maxQueue;             // input queue capacity (pending chunks before decode)
+    this.maxDecodeQueue = maxDecodeQueue; // cap on decoder.decodeQueueSize before chunks are skipped
+    this.droppedCount = 0;                // chunks skipped since last reset()
     this.circularQueue = new CircularQueue(maxQueue);
   }
 
@@ -93,6 +102,12 @@ export class AudioChunkDecoder {
 
   process(data) {
     if (!this.decoder || this.decoder.state !== 'configured') return;
+    const queueSize = this.decoder.decodeQueueSize ?? 0;
+    if (queueSize >= this.maxDecodeQueue) {
+      // opus frames decode independently; skip this one, no resync needed
+      this.droppedCount++;
+      return;
+    }
     try {
 
       const u8 = (data.body instanceof Uint8Array) ? data.body : new Uint8Array(data.body);
@@ -122,6 +137,7 @@ export class AudioChunkDecoder {
 
     this.circularQueue = new CircularQueue(this.maxQueue);
     this.processing = false;
+    this.droppedCount = 0;
   }
 }
 

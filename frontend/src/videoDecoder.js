@@ -2,8 +2,17 @@ import { CircularQueue } from '@/circularQueue.js';
 import { HealthCheck } from '@/healthCheck.js';
 
 
+// Queues encoded video chunks and submits them to a WebCodecs VideoDecoder.
+//
+// Backpressure: when the decoder's internal queue (decodeQueueSize) reaches
+// maxDecodeQueue, delta chunks are dropped instead of submitted. A dropped
+// delta breaks the VP8 reference chain, so the decoder then enters resync
+// mode and drops every delta until the next keyframe resynchronizes the
+// stream. Keyframes are always submitted - they resync by themselves.
+// droppedCount tracks dropped chunks since the last reset() (observability
+// only; nothing consumes it yet).
 export class VideoChunkDecoder {
-  constructor({ videoElement, writable, maxQueue = 50, lossRate = 0 }) {
+  constructor({ videoElement, writable, maxQueue = 50, maxDecodeQueue = 8, lossRate = 0 }) {
     this.videoElement = videoElement || null;
     this.externalWritable = writable || null;
     this.lossRate = lossRate;
@@ -11,9 +20,12 @@ export class VideoChunkDecoder {
     this.trackGen = null;
     this.writer = null;
 
-    this.maxQueue = maxQueue;
+    this.maxQueue = maxQueue;             // input queue capacity (pending chunks before decode)
+    this.maxDecodeQueue = maxDecodeQueue; // cap on decoder.decodeQueueSize before deltas are dropped
     this.circularQueue = new CircularQueue(maxQueue);
     this.processing = false;
+    this.resync = false;                  // true while dropping deltas until the next keyframe
+    this.droppedCount = 0;                // chunks dropped since last reset()
     this.healthCheckInputVideo = new HealthCheck('VideoChunkDecoder input video stream');
 
   }
@@ -87,13 +99,31 @@ export class VideoChunkDecoder {
     //   if (decodedChunk.isDelta) return;
     //   this.queue = [];
     // }
-    this.circularQueue.enqueue(decodedChunk);
+    if (this.resync && decodedChunk.type !== 'key') {
+      this.droppedCount++;
+      return;
+    }
+    if (this.circularQueue.enqueue(decodedChunk)) {
+      // queued chunks now reference a dropped frame; wait for a keyframe
+      this.resync = true;
+    }
     this._pump();
   }
 
   process(decodedChunk) {
     try {
       if (this.decoder && this.decoder.state === 'configured') {
+        if (this.resync && decodedChunk.type !== 'key') {
+          this.droppedCount++;
+          return;
+        }
+        const queueSize = this.decoder.decodeQueueSize ?? 0;
+        if (queueSize >= this.maxDecodeQueue && decodedChunk.type !== 'key') {
+          // dropping a delta breaks the reference chain; resync on next keyframe
+          this.resync = true;
+          this.droppedCount++;
+          return;
+        }
         let evc;
         try {
           evc = new EncodedVideoChunk({ type: decodedChunk.type, timestamp: decodedChunk.ts, data: decodedChunk.body });
@@ -103,6 +133,7 @@ export class VideoChunkDecoder {
         }
         if (evc) {
           this.decoder.decode(evc);
+          this.resync = false;
         }
       }
     } catch (e) {
@@ -127,6 +158,8 @@ export class VideoChunkDecoder {
     }
     this.circularQueue = new CircularQueue(this.maxQueue);
     this.processing = false;
+    this.resync = false;
+    this.droppedCount = 0;
   }
 
 }
