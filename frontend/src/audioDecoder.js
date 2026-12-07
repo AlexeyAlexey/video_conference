@@ -9,7 +9,7 @@ import { CircularQueue } from '@/circularQueue.js';
 // normally. droppedCount tracks skipped chunks since the last reset()
 // (observability only; nothing consumes it yet).
 export class AudioChunkDecoder {
-  constructor({ audioContext = null, maxDecodeQueue = 20 } = {}, maxQueue = 50) {
+  constructor({ audioContext = null, maxDecodeQueue = 20, maxRecoveries = 5 } = {}, maxQueue = 50) {
     this.ctx = audioContext || null;
     this.node = null;
     this.decoder = null;
@@ -20,6 +20,10 @@ export class AudioChunkDecoder {
     this.maxQueue = maxQueue;             // input queue capacity (pending chunks before decode)
     this.maxDecodeQueue = maxDecodeQueue; // cap on decoder.decodeQueueSize before chunks are skipped
     this.droppedCount = 0;                // chunks skipped since last reset()
+    this.lastConfig = null;               // last applied decoder config, reused for recovery
+    this.maxRecoveries = maxRecoveries;   // bound on consecutive recovery attempts (circuit breaker)
+    this.consecutiveRecoveries = 0;       // recoveries since the last decoded AudioData
+    this.deadLogged = false;              // dead/unavailable state logged once per transition
     this.circularQueue = new CircularQueue(maxQueue);
   }
 
@@ -53,6 +57,7 @@ export class AudioChunkDecoder {
     const self = this;
     this.decoder = new AudioDecoder({
       output(audioData) {
+        self.consecutiveRecoveries = 0;
         try {
           const ch = audioData.numberOfChannels;
           const frames = audioData.numberOfFrames;
@@ -79,6 +84,7 @@ export class AudioChunkDecoder {
         description: config.description,
       });
       this.configured = true;
+      this.lastConfig = config;
     } catch (e) {
       console.error('AudioDecoder configure failed:', e);
       this.configured = false;
@@ -101,7 +107,32 @@ export class AudioChunkDecoder {
   }
 
   process(data) {
-    if (!this.decoder || this.decoder.state !== 'configured') return;
+    // A decode error permanently closes the decoder; rebuild it lazily here
+    // with the last applied config, bounded by the recovery budget. Opus frames
+    // decode independently, so no resync is needed after reconfiguring.
+    if (this.decoder?.state === 'closed' &&
+        this.lastConfig && this.consecutiveRecoveries < this.maxRecoveries) {
+      this.consecutiveRecoveries++;
+      console.warn(`AudioDecoder closed; recovering (${this.consecutiveRecoveries}/${this.maxRecoveries})`);
+      this.configure(this.lastConfig);
+    }
+
+    if (!this.decoder || this.decoder.state !== 'configured') {
+      // decoder === null (init pending or after reset()), closed without a
+      // config to re-apply, or recovery budget exhausted: drop, count, log once
+      this.droppedCount++;
+      if (!this.deadLogged) {
+        this.deadLogged = true;
+        if (this.decoder && this.consecutiveRecoveries >= this.maxRecoveries) {
+          console.error(`AudioDecoder dead; recovery budget exhausted (${this.maxRecoveries}), dropping chunks`);
+        } else {
+          console.log('audio decoder is not configured, dropping chunks');
+        }
+      }
+      return;
+    }
+    this.deadLogged = false;
+
     const queueSize = this.decoder.decodeQueueSize ?? 0;
     if (queueSize >= this.maxDecodeQueue) {
       // opus frames decode independently; skip this one, no resync needed
@@ -116,6 +147,7 @@ export class AudioChunkDecoder {
       this.decoder.decode(chunk);
     } catch (e) {
       console.error('audio decode submit failed:', e);
+      this.droppedCount++;
     }
   }
 
@@ -138,6 +170,9 @@ export class AudioChunkDecoder {
     this.circularQueue = new CircularQueue(this.maxQueue);
     this.processing = false;
     this.droppedCount = 0;
+    this.lastConfig = null;
+    this.consecutiveRecoveries = 0;
+    this.deadLogged = false;
   }
 }
 

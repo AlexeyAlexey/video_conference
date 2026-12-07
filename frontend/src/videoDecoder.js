@@ -12,7 +12,7 @@ import { HealthCheck } from '@/healthCheck.js';
 // droppedCount tracks dropped chunks since the last reset() (observability
 // only; nothing consumes it yet).
 export class VideoChunkDecoder {
-  constructor({ videoElement, writable, maxQueue = 50, maxDecodeQueue = 8, lossRate = 0 }) {
+  constructor({ videoElement, writable, maxQueue = 50, maxDecodeQueue = 8, lossRate = 0, maxRecoveries = 5 }) {
     this.videoElement = videoElement || null;
     this.externalWritable = writable || null;
     this.lossRate = lossRate;
@@ -26,6 +26,10 @@ export class VideoChunkDecoder {
     this.processing = false;
     this.resync = false;                  // true while dropping deltas until the next keyframe
     this.droppedCount = 0;                // chunks dropped since last reset()
+    this.lastConfig = null;               // last applied decoder config, reused for recovery
+    this.maxRecoveries = maxRecoveries;   // bound on consecutive recovery attempts (circuit breaker)
+    this.consecutiveRecoveries = 0;       // recoveries since the last decoded output frame
+    this.deadLogged = false;              // dead/unavailable state logged once per transition
     this.healthCheckInputVideo = new HealthCheck('VideoChunkDecoder input video stream');
 
   }
@@ -55,6 +59,7 @@ export class VideoChunkDecoder {
       const self = this;
       this.decoder = new VideoDecoder({
         output(frame) {
+          self.consecutiveRecoveries = 0;
           try {
             const w = self.writer;
             if (w) {
@@ -72,6 +77,7 @@ export class VideoChunkDecoder {
         error(e) { console.warn('Decoder error:', e); }
       });
       this.decoder.configure(config);
+      this.lastConfig = config;
     } catch (e) {
       console.warn('Decoder configure failed:', e);
     }
@@ -116,7 +122,19 @@ export class VideoChunkDecoder {
 
   process(decodedChunk) {
     try {
+      // A decode error permanently closes the decoder; rebuild it lazily here
+      // with the last applied config, bounded by the recovery budget. The fresh
+      // decoder resynchronizes on the next keyframe via the resync gate.
+      if (this.decoder?.state === 'closed' &&
+          this.lastConfig && this.consecutiveRecoveries < this.maxRecoveries) {
+        this.consecutiveRecoveries++;
+        console.warn(`Decoder closed; recovering (${this.consecutiveRecoveries}/${this.maxRecoveries})`);
+        this.configure(this.lastConfig);
+        this.resync = true;
+      }
+
       if (this.decoder && this.decoder.state === 'configured') {
+        this.deadLogged = false;
         if (this.resync && decodedChunk.type !== 'key') {
           this.droppedCount++;
           return;
@@ -139,9 +157,22 @@ export class VideoChunkDecoder {
           this.decoder.decode(evc);
           this.resync = false;
         }
+      } else {
+        // decoder === null (never configured or after reset()), closed without a
+        // config to re-apply, or recovery budget exhausted: drop, count, log once
+        this.droppedCount++;
+        if (!this.deadLogged) {
+          this.deadLogged = true;
+          if (this.decoder && this.consecutiveRecoveries >= this.maxRecoveries) {
+            console.error(`Decoder dead; recovery budget exhausted (${this.maxRecoveries}), dropping chunks`);
+          } else {
+            console.log('decoder is not configured, dropping chunks');
+          }
+        }
       }
     } catch (e) {
       console.debug('decode submit failed:', e);
+      this.droppedCount++;
     }
   }
 
@@ -164,6 +195,9 @@ export class VideoChunkDecoder {
     this.processing = false;
     this.resync = false;
     this.droppedCount = 0;
+    this.lastConfig = null;
+    this.consecutiveRecoveries = 0;
+    this.deadLogged = false;
   }
 
 }

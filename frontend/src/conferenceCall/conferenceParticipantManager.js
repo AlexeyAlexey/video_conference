@@ -54,7 +54,7 @@ export class ConferenceParticipantManager {
 
     }
     else {
-      this.add(participantId, '').participants.get(participantId).play(videoChunk);
+      this.add(participantId, '').participants.get(participantId).playVideo(videoChunk);
     }
 
     return this;
