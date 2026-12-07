@@ -1,7 +1,4 @@
-import { ParticipantPlayer } from './participant_player.js';
 import { AudioChunkDecoder } from './audio_decoder.js';
-
-
 
 class CurrentParticipantCameraVideo {
   buffer = 'not defined'
@@ -284,9 +281,6 @@ class CurrentParticipantCameraAudio {
     this.configure = {};
     this.codec = settings.codec ?? 'opus';
     this.bitrate = settings.bitrate ?? 64_000;
-
-    // this.testParticipant = new ParticipantPlayer("1111111");
-    // this.testParticipant.startAudio()
 
     this.localAudioDecode = new AudioChunkDecoder();
 
