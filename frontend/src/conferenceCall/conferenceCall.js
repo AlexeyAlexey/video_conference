@@ -13,8 +13,6 @@ import { eventDispatcher } from '@/eventDispatcher.js'
 import { ConferenceStreamParser } from "@/conferenceCall/conferenceStreamParser.js"
 import { ConferenceParticipantManager } from "@/conferenceCall/conferenceParticipantManager.js"
 
-import { HealthCheck } from '@/healthCheck.js';
-
 
 export class ConferenceCall {
 	constructor(
@@ -72,9 +70,6 @@ export class ConferenceCall {
 		this.currentParticipantName = currentParticipantName || "";
 		this.viewParticipantManager = viewParticipantManager;
 		this.participantManager = new ConferenceParticipantManager(viewParticipantManager)
-
-		this.healthCheckInputVideo = new HealthCheck('conferenceCall input video stream');
-		this.healthCheckInputAudio = new HealthCheck('conferenceCall input audio stream');
 	}
 
 	initVideoStream() {
@@ -303,9 +298,6 @@ export class ConferenceCall {
 				try {
 					const decoded = decodeConferenceVideoChunk(value);
 
-					this.healthCheckInputVideo.update();
-
-
 					this.participantManager.playVideo(decoded.participantId, decoded);
 
 				} catch (error) {
@@ -373,8 +365,6 @@ export class ConferenceCall {
 
 			try {
 				const decoded = decodeConferenceAudioChunk(value);
-
-				this.healthCheckInputAudio.update();
 
 				this.participantManager.playAudio(decoded.participantId, decoded);
 

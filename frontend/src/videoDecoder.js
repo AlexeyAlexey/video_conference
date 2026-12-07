@@ -1,6 +1,4 @@
 import { CircularQueue } from '@/circularQueue.js';
-import { HealthCheck } from '@/healthCheck.js';
-
 
 // Queues encoded video chunks and submits them to a WebCodecs VideoDecoder.
 //
@@ -30,8 +28,6 @@ export class VideoChunkDecoder {
     this.maxRecoveries = maxRecoveries;   // bound on consecutive recovery attempts (circuit breaker)
     this.consecutiveRecoveries = 0;       // recoveries since the last decoded output frame
     this.deadLogged = false;              // dead/unavailable state logged once per transition
-    this.healthCheckInputVideo = new HealthCheck('VideoChunkDecoder input video stream');
-
   }
 
   configure(config) {
@@ -100,7 +96,6 @@ export class VideoChunkDecoder {
           console.log('decodedChunk is null');
           continue;
         }
-        this.healthCheckInputVideo.update();
         this.process(decodedChunk);
         await Promise.resolve();
       }
