@@ -91,8 +91,16 @@ defmodule StreamServer.PackageStreamHandler.Package do
 
   def expand_with(stream, binary_extension, leftover_bytes)
       when is_binary(stream) and is_binary(binary_extension) and leftover_bytes > 0 do
-    binary_slice(stream, leftover_bytes, byte_size(stream))
-    |> parse({binary_slice(stream, 0, leftover_bytes), <<>>, 0, binary_extension})
+    # A package tail may itself span several stream chunks. Consume only the
+    # bytes belonging to the in-progress package and keep the remainder in
+    # leftover_bytes — resetting it to 0 would re-scan raw payload bytes for
+    # package markers and desynchronize the stream.
+    consumed = min(leftover_bytes, byte_size(stream))
+
+    binary_slice(stream, consumed, byte_size(stream) - consumed)
+    |> parse(
+      {binary_slice(stream, 0, consumed), <<>>, leftover_bytes - consumed, binary_extension}
+    )
   end
 
   def expand_with(stream, binary_extension, _leftover_bytes)
@@ -118,15 +126,25 @@ defmodule StreamServer.PackageStreamHandler.Package do
        ) do
     payload_length = :binary.decode_unsigned(payload_length_bin)
 
-    leftover_bytes =
-      if byte_size(rest) >= payload_length, do: 0, else: payload_length - byte_size(rest)
+    if byte_size(rest) >= payload_length do
+      acc =
+        acc <>
+          extend_header(binary_slice(rest, 0, payload_length), payload_length, binary_extension)
 
-    acc =
-      acc <>
-        extend_header(binary_slice(rest, 0, payload_length), payload_length, binary_extension)
-
-    binary_slice(rest, payload_length, byte_size(rest))
-    |> parse({acc, acc_rest, leftover_bytes, binary_extension})
+      binary_slice(rest, payload_length, byte_size(rest))
+      |> parse({acc, acc_rest, 0, binary_extension})
+    else
+      # The package is split across stream chunks. Keep the whole in-progress
+      # package (marker + declared length + available payload bytes) in the
+      # buffer: it is prepended to the next stream chunk and completed there.
+      # A partial package must never be emitted — the output is broadcast via
+      # PubSub, and messages from other senders can be interleaved between a
+      # package's head and its tail on the receiving stream, corrupting the
+      # declared payload bytes.
+      {acc,
+       <<@header_beginning::binary, payload_length_bin::binary, rest::binary>>,
+       0}
+    end
   end
 
   defp parse(

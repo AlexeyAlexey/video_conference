@@ -201,22 +201,44 @@ describe('VideoChunkDecoder recovery', () => {
     expect(d.consecutiveRecoveries).toBe(1);
   });
 
-  it('drops the witnessing delta under resync after recovery', async () => {
+  it('waits for a keyframe after configure before submitting deltas', async () => {
+    const d = new VideoChunkDecoder({ writable: {} });
+    d.configure({ codec: 'vp8' });
+
+    d.enqueue(delta(1));
+    d.enqueue(delta(2));
+    await flush();
+
+    expect(d.decoder.decode).not.toHaveBeenCalled();
+    expect(d.resync).toBe(true);
+    expect(d.droppedCount).toBe(2);
+
+    d.enqueue(key(3));
+    await flush();
+    expect(d.decoder.decode).toHaveBeenCalledTimes(1);
+    expect(d.resync).toBe(false);
+  });
+
+  it('drops deltas at admission while resyncing and recovers on the next keyframe', async () => {
     const d = new VideoChunkDecoder({ writable: {} });
     d.configure({ codec: 'vp8' });
     d.decoder.state = 'closed';
 
+    // configure() entered resync: the delta is dropped at admission and never
+    // reaches the closed decoder
     d.enqueue(delta(1));
     await flush();
 
-    expect(FakeVideoDecoder.instances).toHaveLength(2);
-    expect(d.consecutiveRecoveries).toBe(1);
+    expect(FakeVideoDecoder.instances).toHaveLength(1);
+    expect(d.consecutiveRecoveries).toBe(0);
     expect(d.decoder.decode).not.toHaveBeenCalled();
     expect(d.resync).toBe(true);
     expect(d.droppedCount).toBe(1);
 
     d.enqueue(key(2));
     await flush();
+    expect(FakeVideoDecoder.instances).toHaveLength(2);
+    expect(d.consecutiveRecoveries).toBe(1);
     expect(d.decoder.decode).toHaveBeenCalledTimes(1);
     expect(d.resync).toBe(false);
   });
@@ -243,7 +265,7 @@ describe('VideoChunkDecoder recovery', () => {
     const d = new VideoChunkDecoder({ writable: {} });
     d.configure({ codec: 'vp8' });
     d.decoder.state = 'closed';
-    d.enqueue(delta(1)); // witnesses the dead decoder -> recovery #1
+    d.enqueue(key(1)); // passes the resync gate, witnesses the dead decoder -> recovery #1
     await flush();
     expect(d.consecutiveRecoveries).toBe(1);
     d.decoder.state = 'closed'; // dies again, recovery pending on next chunk

@@ -37,7 +37,11 @@ export class VideoChunkDecoder {
   configure(config) {
     try {
       if (this.decoder) {
-        try { this.decoder.flush(); } catch { }
+        try {
+          if (this.decoder?.state !== 'closed') {
+            this.decoder.flush();
+          }
+        } catch { }
         try { this.decoder.close(); } catch { }
         this.decoder = null;
       }
@@ -78,6 +82,9 @@ export class VideoChunkDecoder {
       });
       this.decoder.configure(config);
       this.lastConfig = config;
+      // A freshly configured decoder has no reference frame: a delta submitted
+      // first would close it with a decode error. Resync until a keyframe.
+      this.resync = true;
     } catch (e) {
       console.warn('Decoder configure failed:', e);
     }
@@ -126,7 +133,7 @@ export class VideoChunkDecoder {
       // with the last applied config, bounded by the recovery budget. The fresh
       // decoder resynchronizes on the next keyframe via the resync gate.
       if (this.decoder?.state === 'closed' &&
-          this.lastConfig && this.consecutiveRecoveries < this.maxRecoveries) {
+        this.lastConfig && this.consecutiveRecoveries < this.maxRecoveries) {
         this.consecutiveRecoveries++;
         console.warn(`Decoder closed; recovering (${this.consecutiveRecoveries}/${this.maxRecoveries})`);
         this.configure(this.lastConfig);

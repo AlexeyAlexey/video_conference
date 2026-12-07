@@ -83,7 +83,7 @@ export class ConferenceCall {
 		if (this.streamServerVideoUri) {
 			this.videoStream = new StreamServer(this.streamServerVideoUri,
 				this.streamServerVideoCertHash,
-				new ConferenceStreamParser(1024 * 1024, 40000),
+				new ConferenceStreamParser(1024 * 1024, 256 * 1024),
 				{
 					initUnidirectionalStreamWriter: false,
 					initUnidirectionalStreamReader: false
@@ -99,7 +99,7 @@ export class ConferenceCall {
 		if (this.streamServerAudioUri) {
 			this.audioStream = new StreamServer(this.streamServerAudioUri,
 				this.streamServerAudioCertHash,
-				new ConferenceStreamParser(1024 * 1024, 500),
+				new ConferenceStreamParser(1024 * 1024, 2048),
 				{
 					initUnidirectionalStreamWriter: false,
 					initUnidirectionalStreamReader: false

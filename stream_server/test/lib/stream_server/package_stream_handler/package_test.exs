@@ -3,7 +3,7 @@ defmodule StreamServer.PackageStreamHandler.PackageTest do
 
   alias StreamServer.PackageStreamHandler.Package
 
-  test "leftover_bytes is used to skip (move through) a tail of the previous package" do
+  test "a package split across stream chunks is buffered and emitted whole" do
     stream_part1 =
       <<77, 83, 21::size(4)-unit(8), 3::8, "waiting_time_expired", 77, 83, 0, 0, 0, 21>>
 
@@ -11,15 +11,20 @@ defmodule StreamServer.PackageStreamHandler.PackageTest do
 
     binary_extension = <<123::size(4)-unit(8)>>
 
-    assert {<<77, 83, 69, 25::size(4)-unit(8), 123::size(4)-unit(8), 3::8, "waiting_time_expired",
-              77, 83, 69, 0, 0, 0, 25, binary_extension::binary>>, buffer, leftover_bytes} =
+    # Only the first (complete) package is emitted. The in-progress second
+    # package stays in the buffer — a partial package is never emitted so that
+    # broadcasts from other senders can not be interleaved between its head
+    # and its tail.
+    assert {<<77, 83, 69, 25::size(4)-unit(8), 123::size(4)-unit(8), 3::8,
+              "waiting_time_expired">>, buffer, leftover_bytes} =
              Package.expand_with(stream_part1, binary_extension)
 
-    assert byte_size(buffer) == 0
-    assert leftover_bytes == 21
+    assert buffer == <<77, 83, 0, 0, 0, 21>>
+    assert leftover_bytes == 0
 
-    assert {<<3::8, "waiting_time_expired">>, buffer, leftover_bytes} =
-             Package.expand_with(stream_part2, binary_extension, leftover_bytes)
+    assert {<<77, 83, 69, 25::size(4)-unit(8), 123::size(4)-unit(8), 3::8,
+              "waiting_time_expired">>, buffer, leftover_bytes} =
+             Package.expand_with(stream_part2, binary_extension, buffer, leftover_bytes)
 
     assert buffer == <<77, 83>>
     assert leftover_bytes == 0
@@ -79,11 +84,11 @@ defmodule StreamServer.PackageStreamHandler.PackageTest do
              <<77, 83, 21::32, 3::8, "waiting_time_expired">>
              |> Package.expand_with(binary_extension)
 
-    assert {<<77, 83, 69, 25::size(4)-unit(8), 123::size(4)-unit(8), 3::8>>, <<>>, 20} =
+    assert {<<>>, <<77, 83, 0, 0, 0, 21, 3::8>>, 0} =
              <<77, 83, 21::32, 3::8>>
              |> Package.expand_with(binary_extension)
 
-    assert {<<77, 83, 69, 25::size(4)-unit(8), 123::size(4)-unit(8)>>, <<>>, 21} =
+    assert {<<>>, <<77, 83, 0, 0, 0, 21>>, 0} =
              <<77, 83, 0, 0, 0, 21>>
              |> Package.expand_with(binary_extension)
 
@@ -136,6 +141,66 @@ defmodule StreamServer.PackageStreamHandler.PackageTest do
 
       assert buffer == <<77, 83, 0, 0>>
       assert leftover_bytes == 0
+    end
+  end
+
+  describe "package split across more than two stream chunks" do
+    test "nothing is emitted until the package is complete" do
+      payload = :binary.copy(<<9>>, 60)
+      package = <<77, 83, 60::32, payload::binary>>
+
+      # chunk1 = header + 10 payload bytes; chunk2 = 20 tail bytes;
+      # chunk3 = remaining 30 tail bytes
+      <<chunk1::binary-size(16), chunk2::binary-size(20), chunk3::binary>> = package
+
+      binary_extension = <<0, 0, 0, 7>>
+
+      {out1, buffer1, leftover1} = Package.expand_with(chunk1, binary_extension, <<>>, 0)
+      assert out1 == <<>>
+      assert buffer1 == <<77, 83, 60::32, :binary.copy(<<9>>, 10)::binary>>
+      assert leftover1 == 0
+
+      {out2, buffer2, leftover2} =
+        Package.expand_with(chunk2, binary_extension, buffer1, leftover1)
+
+      assert out2 == <<>>
+      assert buffer2 == <<77, 83, 60::32, :binary.copy(<<9>>, 30)::binary>>
+      assert leftover2 == 0
+
+      {out3, buffer3, leftover3} =
+        Package.expand_with(chunk3, binary_extension, buffer2, leftover2)
+
+      assert out3 ==
+               <<77, 83, 69, 64::size(4)-unit(8), binary_extension::binary, payload::binary>>
+
+      assert buffer3 == <<>>
+      assert leftover3 == 0
+    end
+
+    test "payload bytes containing the magic prefix are not re-parsed" do
+      payload = :binary.copy(<<77, 83, 9>>, 20)
+      package = <<77, 83, 60::32, payload::binary>>
+
+      <<chunk1::binary-size(16), chunk2::binary-size(20), chunk3::binary>> = package
+
+      binary_extension = <<0, 0, 0, 7>>
+
+      {out1, buffer1, leftover1} = Package.expand_with(chunk1, binary_extension, <<>>, 0)
+      assert out1 == <<>>
+
+      {out2, buffer2, leftover2} =
+        Package.expand_with(chunk2, binary_extension, buffer1, leftover1)
+
+      assert out2 == <<>>
+
+      {out3, buffer3, leftover3} =
+        Package.expand_with(chunk3, binary_extension, buffer2, leftover2)
+
+      assert out3 ==
+               <<77, 83, 69, 64::size(4)-unit(8), binary_extension::binary, payload::binary>>
+
+      assert buffer3 == <<>>
+      assert leftover3 == 0
     end
   end
 
