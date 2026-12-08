@@ -92,6 +92,12 @@ ENV MIX_ENV="prod"
 # Only copy the final release from the build stage
 COPY --from=builder --chown=nobody:root /app/_build/${MIX_ENV}/rel/stream_server ./
 
+# Directory for the admin API key file. Mount a secrets directory here
+# (not a single file) so a rewritten key is picked up within ~10s:
+#   -v /path/to/secrets-dir:/app/secrets:ro
+#   -e STREAM_ADMIN_API_KEY_FILE=/app/secrets/stream_server_api_key
+# RUN mkdir -p /app/secrets && chown nobody:root /app/secrets
+
 USER nobody
 
 EXPOSE 4433/tcp
