@@ -28,4 +28,6 @@ signaling_server-*.tar
 # Database files
 *.db
 *.db-*
+.env
+.env.test
 
