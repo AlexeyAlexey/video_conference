@@ -15,6 +15,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
     ]
 
   alias VideoConference.AdminPortal.StreamService
+  alias VideoConference.Signaling
   alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
 
   setup %{conn: conn} do
@@ -220,6 +221,74 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
       assert response["stream_server_event_server_cert_hash"]
 
       assert response["participant_id"]
+
+      assert response["signaling_server_uri"] =~ ~r/^ws:\/\/.*\/websocket\?token=/
+    end
+
+    test "carries the signaling join token in signaling_server_uri", %{
+      conn: conn,
+      phone: phone
+    } do
+      link_id = generate_shared_link_link_id()
+
+      shared_link =
+        create_shared_link(%{
+          phone_id: phone.id,
+          name: "Test Link",
+          link_id: link_id,
+          password_required: false
+        })
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      conn =
+        post(
+          conn,
+          ~p"/conference/public/shared_link/conference_credentials/#{shared_link.link_id}",
+          %{}
+        )
+
+      response = json_response(conn, 200)
+
+      assert {:ok, token} =
+               Signaling.AuthTokenTestHelper.token_from_uri(response["signaling_server_uri"])
+
+      assert {:ok,
+              %{
+                "topic_prefix" => "shared_link_conference:",
+                "shared_link_id" => ^link_id,
+                "participant_id" => participant_id,
+                "exp" => exp
+              }} = Signaling.AuthTokenTestHelper.verify_token(token)
+
+      assert participant_id == response["participant_id"]
+      assert is_number(exp) and exp > Joken.current_time()
+    end
+
+    test "maps missing signaling config to 503", %{conn: conn, phone: phone} do
+      shared_link =
+        create_shared_link(%{
+          phone_id: phone.id,
+          name: "Test Link",
+          link_id: generate_shared_link_link_id(),
+          password_required: false
+        })
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+      Signaling.AuthTokenTestHelper.stub_signaling_config([])
+
+      conn =
+        post(
+          conn,
+          ~p"/conference/public/shared_link/conference_credentials/#{shared_link.link_id}",
+          %{}
+        )
+
+      assert json_response(conn, 503) == %{
+               "errors" => %{"detail" => "Service Unavailable"}
+             }
     end
 
     test "resolves connection info for the any wildcard per stream type", %{

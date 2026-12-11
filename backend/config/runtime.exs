@@ -20,6 +20,10 @@ if System.get_env("PHX_SERVER") do
   config :video_conference, VideoConferenceWeb.Endpoint, server: true
 end
 
+config :video_conference, :signaling_server,
+  url: System.get_env("SIGNALING_SERVER_URL"),
+  private_key: System.get_env("SIGNALING_SERVER_PRIVATE_KEY")
+
 if config_env() == :prod do
   # database_url =
   #   System.get_env("DATABASE_URL") ||

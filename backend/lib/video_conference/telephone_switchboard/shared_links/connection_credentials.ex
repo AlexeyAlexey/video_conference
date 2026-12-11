@@ -10,6 +10,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.AdminPortal.StreamService.RestAPI
+  alias VideoConference.Signaling
   alias VideoConference.TelephoneSwitchboard.ConnectionCredentials
   alias VideoConference.TelephoneSwitchboard.SharedLinks
   alias VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink
@@ -50,8 +51,16 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
          {:ok, signing_parameters} <- self_signing_parameters(),
          {:ok, entries} <- connection_info(host, secret, keys),
          {:ok, credentials} <-
-           build_credentials(entries, link_id, stream_types, participant_id, signing_parameters) do
-      {:ok, Map.put(credentials, "participant_id", participant_id)}
+           build_credentials(entries, link_id, stream_types, participant_id, signing_parameters),
+         {:ok, signaling_credentials} <-
+           Signaling.SharedLink.connection_credentials(
+             link_id: link_id,
+             participant_id: participant_id
+           ) do
+      {:ok,
+       credentials
+       |> Map.put("participant_id", participant_id)
+       |> Map.merge(signaling_credentials)}
     end
   end
 

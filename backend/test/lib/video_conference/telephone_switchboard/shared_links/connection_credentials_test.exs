@@ -7,6 +7,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
+  alias VideoConference.Signaling
   alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
   alias VideoConference.TelephoneSwitchboard.SharedLinks
 
@@ -291,6 +292,74 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
         assert {:ok, kid} = AuthTokenTestHelper.kid_from_uri(uri)
         assert kid == "#{app.id}/#{signing_key.key_id}"
       end
+    end
+
+    test "carries a signaling_server_uri whose token shares the issued participant_id" do
+      phone = create_phone_account(unique_phone())
+
+      link_id = generate_shared_link_link_id()
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => link_id,
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      assert {:ok,
+              %{
+                "signaling_server_uri" => signaling_server_uri,
+                "participant_id" => participant_id
+              }} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video"]
+               )
+
+      parsed = URI.parse(signaling_server_uri)
+      assert parsed.scheme == "ws"
+      assert parsed.path == "/socket/websocket"
+
+      assert {:ok, token} = Signaling.AuthTokenTestHelper.token_from_uri(signaling_server_uri)
+
+      assert {:ok,
+              %{
+                "topic_prefix" => "shared_link_conference:",
+                "shared_link_id" => ^link_id,
+                "participant_id" => ^participant_id,
+                "exp" => exp
+              }} = Signaling.AuthTokenTestHelper.verify_token(token)
+
+      assert is_integer(participant_id)
+      assert is_number(exp) and exp > Joken.current_time()
+    end
+
+    test "returns {:error, :service_unavailable} when signaling config is missing" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+      Signaling.AuthTokenTestHelper.stub_signaling_config([])
+
+      assert {:error, :service_unavailable} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video"]
+               )
     end
 
     test "returns {:error, detail} when the remote resolution answers 422" do
