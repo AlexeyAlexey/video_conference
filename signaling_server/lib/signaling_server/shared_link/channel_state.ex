@@ -91,7 +91,7 @@ defmodule SignalingServer.SharedLink.ChannelState do
       put_in(state.participants[participant_id], %{entry | refs: MapSet.put(entry.refs, ref)})
 
     if first_connection? do
-      broadcast(state, "participant_joined", %{participant_id: participant_id})
+      broadcast(state, "participant_joined", Participant.to_map(entry.participant))
     end
 
     roster =

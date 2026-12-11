@@ -59,8 +59,15 @@ defmodule SignalingServer.SharedLink.ChannelStateTest do
   end
 
   test "join broadcasts participant_joined to the topic", %{link_id: link_id} do
-    {:ok, []} = ChannelState.join(link_id, 1, spawn_client())
-    assert_receive {:shared_link_event, "participant_joined", %{participant_id: 1}}
+    {:ok, []} = ChannelState.join(link_id, 1, spawn_client(), %{name: "Alice"})
+
+    assert_receive {:shared_link_event, "participant_joined",
+                    %{
+                      participant_id: 1,
+                      participant_name: "Alice",
+                      audio_muted: false,
+                      video_muted: false
+                    }}
   end
 
   test "name and mute updates update the roster and broadcast", %{link_id: link_id} do

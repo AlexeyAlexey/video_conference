@@ -49,11 +49,11 @@ On a successful join, the server SHALL return the roster of already-connected pa
 - **THEN** the join reply lists each existing participant with its id, name, and mute state, and excludes the joiner itself
 
 ### Requirement: Participant join and leave notifications
-After a successful join the server SHALL broadcast `participant_joined` with the new `participant_id` to the other participants. When a participant disconnects for any reason, the server SHALL broadcast `participant_left` with that `participant_id` to the remaining participants.
+After a successful join the server SHALL broadcast `participant_joined` with the new participant's roster entry (`participant_id`, `participant_name`, `audio_muted`, `video_muted`) to the other participants. When a participant disconnects for any reason, the server SHALL broadcast `participant_left` with that `participant_id` to the remaining participants.
 
 #### Scenario: Others notified on join
 - **WHEN** a participant successfully joins a conference
-- **THEN** every other connected participant receives `participant_joined` with the new `participant_id`
+- **THEN** every other connected participant receives `participant_joined` with the new participant's roster entry
 
 #### Scenario: Others notified on disconnect
 - **WHEN** a connected participant disconnects, including a non-clean exit such as a crashed or killed channel process

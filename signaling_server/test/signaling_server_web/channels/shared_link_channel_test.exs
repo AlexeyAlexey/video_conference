@@ -121,24 +121,37 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
         "video_muted" => true
       }
 
+      {:ok, _, _observer} = join_channel(2)
       {:ok, _, _socket1} = join_channel(1, @link_id, & &1, params)
-      {:ok, %{participants: roster}, _socket2} = join_channel(2)
 
-      assert [
-               %{
-                 participant_id: 1,
-                 participant_name: "Alice",
-                 audio_muted: true,
-                 video_muted: true
-               }
-             ] = roster
+      assert_push "participant_joined", %{
+        participant_id: 1,
+        participant_name: "Alice",
+        audio_muted: true,
+        video_muted: true
+      }
+
+      {:ok, %{participants: roster}, _socket3} = join_channel(3)
+
+      assert %{
+               participant_id: 1,
+               participant_name: "Alice",
+               audio_muted: true,
+               video_muted: true
+             } = Enum.find(roster, &(&1.participant_id == 1))
     end
 
     test "others are notified on join" do
       {:ok, _, _socket1} = join_channel(1)
       {:ok, _, _socket2} = join_channel(2)
 
-      assert_push "participant_joined", %{participant_id: 2}
+      assert_push "participant_joined", %{
+        participant_id: 2,
+        participant_name: nil,
+        audio_muted: false,
+        video_muted: false
+      }
+
       refute_push "participant_joined", _
     end
 
