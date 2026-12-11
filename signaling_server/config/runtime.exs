@@ -20,6 +20,10 @@ if System.get_env("PHX_SERVER") do
   config :signaling_server, SignalingServerWeb.Endpoint, server: true
 end
 
+# Public key (PEM) used to verify shared-link conference join JWTs.
+# Without it no join can be authorized — verification fails closed.
+config :signaling_server, jwt_public_key: System.get_env("JWT_PUBLIC_KEY")
+
 if config_env() == :prod do
   database_path =
     System.get_env("DATABASE_PATH") ||

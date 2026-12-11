@@ -16,7 +16,7 @@ See proposal.md — Why.
 **Non-Goals:**
 - Minting the JWT — issuer work belongs to the `video_conference` backend (expected: a `signaling_token` field on the `conference_credentials` response).
 - Key rotation / `kid` lookup (JWKS) — single static `JWT_PUBLIC_KEY`.
-- `participant_name` verification — it is client-supplied, not a JWT claim.
+- `participant_name` verification — it is client-supplied (join params and pushes), not a JWT claim.
 - Multi-node distribution — the Registry-based lookup is local-node; the server deploys single-host.
 
 ## Decisions
@@ -37,11 +37,11 @@ The issuer assigns `participant_id` per credentials call, but a client may reuse
 
 ### D4: Channel is a thin protocol adapter
 
-`join/3`: `SharedLink.Token.verify(jwt, link_id)` → `ChannelState.join` → `{:ok, %{participants: roster}, socket}`. `handle_in` for `participant_name` / mute events: forward to `ChannelState`, which updates the roster and broadcasts; channels `push` to their client only when `payload.participant_id != socket.assigns.participant_id` (no self-echo). Idle room (empty roster) terminates.
+`join/3`: `SharedLink.Token.verify(jwt, link_id)` → `ChannelState.join` → `{:ok, %{participants: roster}, socket}`. Optional join params mapped in `Participant` — `participant_name` (string), `audio_muted` and `video_muted` (booleans), extensible — seed the participant's roster state on first join; a present param of the wrong type rejects the join. `participant_name` is capped at 150 characters (`Participant.name_valid?/1`) — enforced at join and on `set_name`, which replies `{:error, :invalid_name}` without updating or broadcasting. `handle_in` for `participant_name_updated` / mute events: forward to `ChannelState`, which updates the roster and broadcasts; channels `push` to their client only when `payload.participant_id != socket.assigns.participant_id` (no self-echo). Idle room (empty roster) terminates.
 
 ### D5: Joken, RS256 pinned, public key from `JWT_PUBLIC_KEY`
 
-`SharedLink.Token` builds `Joken.Signer.create("RS256", %{"pem" => pem})` and `verify_and_validate` with a token config requiring `exp` (present + unexpired), `participant_id`, and `shared_link_id` (validated against the topic afterwards). The algorithm is pinned — never taken from the token's `alg` header. Same library (`{:joken, "~> 2.7"}`) and key format the backend issuer uses.
+`SharedLink.Token` builds `Joken.Signer.create("RS256", %{"pem" => pem})` and `verify_and_validate` with a token config requiring `exp` (present + unexpired), `topic_prefix` equal to `"shared_link_conference:"`, `participant_id`, and `shared_link_id` (validated against the topic afterwards). The algorithm is pinned — never taken from the token's `alg` header. Same library (`{:joken, "~> 2.7"}`) and key format the backend issuer uses.
 
 ### D6: Config via `runtime.exs` + `dotenv -e` convention; committed test key pair
 
@@ -51,7 +51,7 @@ The issuer assigns `participant_id` per credentials call, but a client may reuse
 
 - [No issuer mints `shared_link_id` JWTs yet] → the verifier lands dormant; contract documented for the backend counterpart change; end-to-end testing needs that field.
 - [Single static key; issuer keys rotate] → restart required on rotation; acceptable for now, `kid`-aware JWKS lookup is the documented upgrade path.
-- [Unverified `participant_name`] → a client can claim any name; acceptable — display-only, same trust level as mute flags.
+- [Unverified `participant_name`] → a client can claim any name (join params and pushes are client-controlled); acceptable — display-only, same trust level as mute flags.
 - [Join reply vs live broadcasts race] → a participant joining between the roster snapshot and the `participant_joined` broadcast could be missed or double-reported; clients should dedupe by `participant_id`.
 - [Registry is node-local] → fine for single-host; multi-node would need Presence or a distributed tracker.
 

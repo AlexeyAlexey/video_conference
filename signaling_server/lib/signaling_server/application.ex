@@ -14,6 +14,8 @@ defmodule SignalingServer.Application do
        repos: Application.fetch_env!(:signaling_server, :ecto_repos), skip: skip_migrations?()},
       {DNSCluster, query: Application.get_env(:signaling_server, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: SignalingServer.PubSub},
+      {Registry, keys: :unique, name: SignalingServer.SharedLink.Registry},
+      {DynamicSupervisor, name: SignalingServer.SharedLink.ChannelStateSupervisor},
       # Start a worker by calling: SignalingServer.Worker.start_link(arg)
       # {SignalingServer.Worker, arg},
       # Start to serve requests, typically the last entry

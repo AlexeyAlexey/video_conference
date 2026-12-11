@@ -8,7 +8,7 @@ defmodule SignalingServerWeb.UserSocket do
 
   ## Channels
 
-  channel "shared_link_conference:*", SignalingServerWeb.SharedLinkConferenceChannel
+  channel "shared_link_conference:*", SignalingServerWeb.SharedLinkChannel
 
   # Socket params are passed from the client and can
   # be used to verify and authenticate a user. After

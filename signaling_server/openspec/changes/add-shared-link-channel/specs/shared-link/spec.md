@@ -7,11 +7,15 @@ Authorizes participant access to shared-link conference channels via JWT and rel
 ## ADDED Requirements
 
 ### Requirement: JWT authorization at channel join
-Joining `shared_link_conference:<shared_link_id>` SHALL require a JWT in the join payload. The server MUST verify the signature against the configured public key, require an `exp` claim that is present and not expired, require a `shared_link_id` claim equal to the topic's link id, and require a `participant_id` claim. Any verification failure SHALL reject the join with `%{reason: "unauthorized"}`.
+Joining `shared_link_conference:<shared_link_id>` SHALL require a JWT in the join payload. The server MUST verify the signature against the configured public key, require an `exp` claim that is present and not expired, require a `topic_prefix` claim equal to `"shared_link_conference:"`, require a `shared_link_id` claim equal to the topic's link id, and require a `participant_id` claim. Any verification failure SHALL reject the join with `%{reason: "unauthorized"}`.
 
 #### Scenario: Valid token joins
-- **WHEN** a client joins `shared_link_conference:abc` with a JWT signed by the trusted key, carrying `shared_link_id: "abc"`, a `participant_id`, and a future `exp`
+- **WHEN** a client joins `shared_link_conference:abc` with a JWT signed by the trusted key, carrying `topic_prefix: "shared_link_conference:"`, `shared_link_id: "abc"`, a `participant_id`, and a future `exp`
 - **THEN** the join succeeds and the channel is assigned the token's `participant_id`
+
+#### Scenario: Token for a different topic prefix
+- **WHEN** the JWT's `topic_prefix` claim is missing or does not equal `"shared_link_conference:"`
+- **THEN** the join is rejected with `%{reason: "unauthorized"}`
 
 #### Scenario: Token for a different shared link
 - **WHEN** the JWT's `shared_link_id` claim does not equal the link id in the topic
@@ -27,6 +31,10 @@ Joining `shared_link_conference:<shared_link_id>` SHALL require a JWT in the joi
 
 #### Scenario: Missing token or participant_id
 - **WHEN** the join payload has no token, or the token lacks a `participant_id` claim
+- **THEN** the join is rejected with `%{reason: "unauthorized"}`
+
+#### Scenario: Optional param is invalid
+- **WHEN** the join payload carries an optional param (e.g. `participant_name`, `audio_muted`, `video_muted`) whose value has the wrong type, or a `participant_name` longer than 150 characters
 - **THEN** the join is rejected with `%{reason: "unauthorized"}`
 
 ### Requirement: Join reply contains the current participant roster
@@ -56,11 +64,15 @@ After a successful join the server SHALL broadcast `participant_joined` with the
 - **THEN** `participant_left` is broadcast only when the last connection for that `participant_id` ends
 
 ### Requirement: Participant state events are rebroadcast
-Client pushes `participant_name`, `audio_muted`, `audio_unmuted`, `video_muted`, and `video_unmuted` SHALL be rebroadcast to the other conference participants with the sender's `participant_id` injected. The sender SHALL NOT receive its own event back.
+Client pushes `participant_name_updated`, `audio_muted`, `audio_unmuted`, `video_muted`, and `video_unmuted` SHALL be rebroadcast to the other conference participants with the sender's `participant_id` injected. The sender SHALL NOT receive its own event back.
 
 #### Scenario: Name is relayed
-- **WHEN** a participant pushes `participant_name` with a name
-- **THEN** every other participant receives `participant_name` carrying the sender's `participant_id` and the name
+- **WHEN** a participant pushes `participant_name_updated` with a name
+- **THEN** every other participant receives `participant_name_updated` carrying the sender's `participant_id` and the name
+
+#### Scenario: Name exceeding the length limit is rejected
+- **WHEN** a participant pushes `participant_name_updated` with a name longer than 150 characters
+- **THEN** the push is replied with an error, the name is not rebroadcast, and the roster is not updated
 
 #### Scenario: Mute state is relayed
 - **WHEN** a participant pushes `audio_muted`, `audio_unmuted`, `video_muted`, or `video_unmuted`
@@ -72,6 +84,10 @@ The server SHALL maintain each conference's roster with per-participant state (`
 #### Scenario: Late joiner sees current state
 - **WHEN** a participant joined and set its name and mute state before a second participant joins
 - **THEN** the second participant's join-reply roster shows that participant's current name and mute flags
+
+#### Scenario: Roster state seeded from join params
+- **WHEN** a participant joins with a join payload carrying optional params such as `participant_name`, `audio_muted`, or `video_muted`
+- **THEN** the participant's roster entry is initialized with those values, so later joiners see them in their join reply
 
 #### Scenario: Roster is discarded when the conference empties
 - **WHEN** the last participant of a conference disconnects
