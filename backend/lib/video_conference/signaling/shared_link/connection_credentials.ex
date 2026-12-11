@@ -1,8 +1,8 @@
 defmodule VideoConference.Signaling.SharedLink.ConnectionCredentials do
   @moduledoc """
-  Mints the shared-link signaling credential: a `ws://` URI addressing
-  the signaling server's socket endpoint, carrying the participant's
-  join JWT as a `token` query param. Missing or unusable signaling
+  Mints the shared-link signaling credential: a `signaling_server_opts`
+  map with the `ws://` socket endpoint `uri`, the `topic` to join, and
+  the participant's join JWT as `token`. Missing or unusable signaling
   config fails closed as `{:error, :service_unavailable}`.
   """
 
@@ -16,7 +16,14 @@ defmodule VideoConference.Signaling.SharedLink.ConnectionCredentials do
       when is_binary(link_id) and is_integer(participant_id) do
     with {:ok, url} <- signaling_url(),
          {:ok, jwt} <- join_token(link_id, participant_id) do
-      {:ok, %{"signaling_server_uri" => "#{url}/websocket?token=#{jwt}"}}
+      {:ok,
+       %{
+         "signaling_server_opts" => %{
+           "uri" => "#{url}/websocket",
+           "topic" => "#{@topic_prefix}#{link_id}",
+           "token" => jwt
+         }
+       }}
     end
   end
 

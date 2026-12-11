@@ -10,7 +10,7 @@ See proposal.md — Why.
 
 **Goals:**
 
-- `signaling_server_uri` in the credentials response — a `ws://` URI carrying the join JWT as a `token` query param.
+- `signaling_server_opts` in the credentials response — a `uri`/`topic`/`token` map carrying the `ws://` socket endpoint, the channel topic, and the join JWT.
 - New `VideoConference.Signaling` context owning token minting: `Signaling.SharedLink` (facade) → `Signaling.SharedLink.ConnectionCredentials.execute(link_id:, participant_id:)`, backed by `Signaling.AuthToken` (Joken signer, env PEM).
 - Env config: `SIGNALING_SERVER_URL`, `SIGNALING_SERVER_PRIVATE_KEY`.
 
@@ -35,9 +35,11 @@ Alternatives considered: `self_signing_parameters` (rejected — drags DB/decryp
 
 Alternative (signaling mints its own id) rejected — decouples roster identity from stream identity, so clients can't correlate `participant_joined`/`audio_muted` events with media frames.
 
-### D3: URI shape — `#{SIGNALING_SERVER_URL}/websocket?token=#{jwt}`
+### D3: Opts shape — `%{"uri" => url <> "/websocket", "topic" => topic, "token" => jwt}`
 
-`SIGNALING_SERVER_URL` carries the socket base including path (e.g. `ws://host:port/socket`); the app appends Phoenix's fixed `/websocket` transport path and the `token` param. The result is directly dialable as a raw WebSocket, and the `token` key matches the channel's `join` payload key so a `phoenix.js` client can also split it out and pass `%{token: jwt}` at join. Mirrors `switchboard_#{type}_uri` (`url/type?auth_token=jwt`) in being self-contained credentials.
+`SIGNALING_SERVER_URL` carries the socket base including path (e.g. `ws://host:port/socket`); the app appends Phoenix's fixed `/websocket` transport path for `uri`. `topic` is `shared_link_conference:<link_id>` and `token` is the join JWT, so a `phoenix.js`-style client can connect to `uri` and join `topic` with `%{token: jwt}` directly — the `token` key matches the channel's `join` payload key. Mirrors `switchboard_#{type}_uri` (`url/type?auth_token=jwt`) in being self-contained credentials.
+
+Alternative (single `signaling_server_uri` with `?token=` query param) rejected — clients need `uri`/`topic`/`token` split out to drive the channel join.
 
 Alternative (embed `/websocket` in the env var) rejected — keeps the transport path a code-level constant (fixed path for now per the contract), config carries only deployment identity.
 

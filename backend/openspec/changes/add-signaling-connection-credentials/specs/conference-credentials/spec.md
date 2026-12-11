@@ -2,27 +2,27 @@
 
 ## ADDED Requirements
 
-### Requirement: Conference credentials include a signaling server URI
+### Requirement: Conference credentials include signaling server connection options
 
-Issued shared-link conference credentials SHALL include a `signaling_server_uri` — a `ws://` URI pointing at the signaling server's socket endpoint, carrying the participant's signaling join JWT as a `token` query parameter.
+Issued shared-link conference credentials SHALL include a `signaling_server_opts` map carrying the fields a client needs to join the signaling channel: `uri` — a `ws://` URI pointing at the signaling server's socket endpoint, `topic` — the channel topic `shared_link_conference:<link_id>`, and `token` — the participant's signaling join JWT.
 
-#### Scenario: Response carries the signaling URI
+#### Scenario: Response carries the signaling opts
 
 - **WHEN** shared-link conference credentials are issued
-- **THEN** the response includes a `signaling_server_uri` alongside the existing stream server fields and `participant_id`
+- **THEN** the response includes a `signaling_server_opts` map alongside the existing stream server fields and `participant_id`
 
-#### Scenario: URI embeds the join token
+#### Scenario: Opts carry uri, topic, and token
 
-- **WHEN** the response carries `signaling_server_uri`
-- **THEN** it addresses the signaling server socket endpoint and contains a `token` query parameter whose value is the signaling join JWT
+- **WHEN** the response carries `signaling_server_opts`
+- **THEN** `uri` addresses the signaling server socket endpoint, `topic` is `shared_link_conference:` suffixed with the request's `link_id`, and `token` is the signaling join JWT
 
 ### Requirement: Signaling join token claims
 
-The token embedded in `signaling_server_uri` SHALL be a JWT signed RS256 with the configured signaling private key, carrying a `topic_prefix` claim equal to `"shared_link_conference:"`, a `shared_link_id` claim equal to the link's `link_id`, an integer `participant_id` claim equal to the issued `participant_id`, and an `exp` claim that is present and unexpired.
+The `token` in `signaling_server_opts` SHALL be a JWT signed RS256 with the configured signaling private key, carrying a `topic_prefix` claim equal to `"shared_link_conference:"`, a `shared_link_id` claim equal to the link's `link_id`, an integer `participant_id` claim equal to the issued `participant_id`, and an `exp` claim that is present and unexpired.
 
 #### Scenario: Token verifies against the signaling public key
 
-- **WHEN** the embedded token is verified with the public half of the configured signaling key
+- **WHEN** the `token` is verified with the public half of the configured signaling key
 - **THEN** it carries `topic_prefix` `"shared_link_conference:"`, the request's `shared_link_id`, the issued integer `participant_id`, and a future `exp`
 
 #### Scenario: Participant identity is shared across credentials

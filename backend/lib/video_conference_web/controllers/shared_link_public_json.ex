@@ -18,7 +18,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicJSON do
       "stream_server_audio_server_cert_hash" => credentials["switchboard_audio_server_cert_hash"],
       "stream_server_event_uri" => credentials["switchboard_event_uri"],
       "stream_server_event_server_cert_hash" => credentials["switchboard_event_server_cert_hash"],
-      "signaling_server_uri" => credentials["signaling_server_uri"],
+      "signaling_server_opts" => credentials["signaling_server_opts"],
       "participant_id" => credentials["participant_id"]
     }
   end

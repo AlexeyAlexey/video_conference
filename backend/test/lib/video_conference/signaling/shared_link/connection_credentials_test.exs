@@ -6,8 +6,15 @@ defmodule VideoConference.Signaling.SharedLink.ConnectionCredentialsTest do
   alias VideoConference.Signaling.SharedLink
 
   describe "connection_credentials/1" do
-    test "returns a signaling_server_uri addressing the socket endpoint with a join token" do
-      assert {:ok, %{"signaling_server_uri" => uri}} =
+    test "returns signaling_server_opts with the socket uri, topic, and join token" do
+      assert {:ok,
+              %{
+                "signaling_server_opts" => %{
+                  "uri" => uri,
+                  "topic" => topic,
+                  "token" => token
+                }
+              }} =
                SharedLink.connection_credentials(link_id: "link123", participant_id: 42)
 
       parsed = URI.parse(uri)
@@ -16,7 +23,7 @@ defmodule VideoConference.Signaling.SharedLink.ConnectionCredentialsTest do
       assert parsed.port == 4100
       assert parsed.path == "/socket/websocket"
 
-      assert {:ok, token} = AuthTokenTestHelper.token_from_uri(uri)
+      assert topic == "shared_link_conference:link123"
 
       assert {:ok, claims} = AuthTokenTestHelper.verify_token(token)
       assert claims["topic_prefix"] == "shared_link_conference:"

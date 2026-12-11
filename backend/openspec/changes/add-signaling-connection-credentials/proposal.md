@@ -2,17 +2,17 @@
 
 ## Why
 
-The sibling `signaling_server` now serves a JWT-authorized `shared_link_conference:<link_id>` channel (presence roster, `participant_joined`/`participant_left`, name/mute relay — see `signaling_server/openspec/changes/add-shared-link-channel`), but no issuer mints the required join JWT. The conference credentials response must carry a `signaling_server_uri` so clients can connect to the signaling channel and manage participant events.
+The sibling `signaling_server` now serves a JWT-authorized `shared_link_conference:<link_id>` channel (presence roster, `participant_joined`/`participant_left`, name/mute relay — see `signaling_server/openspec/changes/add-shared-link-channel`), but no issuer mints the required join JWT. The conference credentials response must carry `signaling_server_opts` (uri/topic/token) so clients can connect to the signaling channel and manage participant events.
 
 ## What Changes
 
 - **New `VideoConference.Signaling` context** with:
   - `Signaling.SharedLink` — facade exposing `connection_credentials(link_id:, participant_id:)`.
-  - `Signaling.SharedLink.ConnectionCredentials` — mints the join JWT and returns `{:ok, %{"signaling_server_uri" => uri}}` where `uri` is `#{SIGNALING_SERVER_URL}/websocket?token=#{jwt}`.
+  - `Signaling.SharedLink.ConnectionCredentials` — mints the join JWT and returns `{:ok, %{"signaling_server_opts" => %{"uri" => uri, "topic" => topic, "token" => jwt}}}` where `uri` is `#{SIGNALING_SERVER_URL}/websocket` and `topic` is `shared_link_conference:<link_id>`.
   - `Signaling.AuthToken` — Joken RS256 signer built from the `SIGNALING_SERVER_PRIVATE_KEY` env PEM (`\n`-escaped PEM normalized like the verifier side).
 - JWT claims: `topic_prefix: "shared_link_conference:"`, `shared_link_id: <link_id>`, `participant_id: <integer>` (the same participant_id minted for the stream credentials — no type conversion), `exp` (Joken default TTL).
-- `TelephoneSwitchboard.SharedLinks.ConnectionCredentials` gains one pipeline step: after `participant_id` is minted, call `Signaling.SharedLink.connection_credentials/1` and merge `signaling_server_uri` into the credentials map.
-- `SharedLinkPublicJSON.conference_credentials` renders the new `signaling_server_uri` field.
+- `TelephoneSwitchboard.SharedLinks.ConnectionCredentials` gains one pipeline step: after `participant_id` is minted, call `Signaling.SharedLink.connection_credentials/1` and merge `signaling_server_opts` into the credentials map.
+- `SharedLinkPublicJSON.conference_credentials` renders the new `signaling_server_opts` field.
 - **New env vars** via `runtime.exs` (all envs): `SIGNALING_SERVER_URL` (e.g. `ws://host:port/socket`) and `SIGNALING_SERVER_PRIVATE_KEY` (`\n`-escaped PEM; normalized before use).
 - Missing/misconfigured env fails closed with `{:error, :service_unavailable}` (503), matching the existing failure contract.
 
@@ -24,7 +24,7 @@ The sibling `signaling_server` now serves a JWT-authorized `shared_link_conferen
 
 ### Modified Capabilities
 
-- `conference-credentials`: the issued credentials now include `signaling_server_uri` — a `ws://` URI carrying the signaling-server join JWT (`topic_prefix`/`shared_link_id`/integer `participant_id`/`exp`), signed by the `SIGNALING_SERVER_PRIVATE_KEY` env key; missing/misconfigured signaling env fails the request as 503.
+- `conference-credentials`: the issued credentials now include `signaling_server_opts` — `uri` (`ws://` socket endpoint), `topic` (`shared_link_conference:<link_id>`), and `token` (signaling-server join JWT with `topic_prefix`/`shared_link_id`/integer `participant_id`/`exp`, signed by the `SIGNALING_SERVER_PRIVATE_KEY` env key); missing/misconfigured signaling env fails the request as 503.
 
 ## Impact
 

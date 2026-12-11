@@ -4,7 +4,7 @@ defmodule VideoConference.Signaling.AuthTokenTestHelper do
   throwaway key pair committed as `JWT_PUBLIC_KEY`/`JWT_PRIVATE_KEY` in
   the sibling `signaling_server` repo's test env (the private half backs
   `SIGNALING_SERVER_PRIVATE_KEY` in `.env`/`.env.test`), token
-  extraction from a `signaling_server_uri`, and signaling-config stubs.
+  verification, and signaling-config stubs.
   """
 
   import ExUnit.Callbacks
@@ -24,20 +24,6 @@ defmodule VideoConference.Signaling.AuthTokenTestHelper do
   """
 
   def public_pem, do: @public_pem
-
-  @doc """
-  Extracts the `token` query param from a `signaling_server_uri`.
-  """
-  def token_from_uri(uri) when is_binary(uri) do
-    uri = URI.parse(uri)
-
-    URI.decode_query(uri.query || "")
-    |> Map.fetch("token")
-    |> case do
-      {:ok, token} -> {:ok, token}
-      :error -> {:error, "token cannot be extracted from uri"}
-    end
-  end
 
   @doc """
   Verifies `jwt`'s signature against the signaling public key, running

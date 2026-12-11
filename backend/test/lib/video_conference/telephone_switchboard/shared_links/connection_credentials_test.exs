@@ -294,7 +294,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
       end
     end
 
-    test "carries a signaling_server_uri whose token shares the issued participant_id" do
+    test "carries signaling_server_opts whose token shares the issued participant_id" do
       phone = create_phone_account(unique_phone())
 
       link_id = generate_shared_link_link_id()
@@ -313,7 +313,11 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       assert {:ok,
               %{
-                "signaling_server_uri" => signaling_server_uri,
+                "signaling_server_opts" => %{
+                  "uri" => uri,
+                  "topic" => topic,
+                  "token" => token
+                },
                 "participant_id" => participant_id
               }} =
                SharedLinks.connection_credentials(
@@ -321,11 +325,11 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
                  stream_types: ["video"]
                )
 
-      parsed = URI.parse(signaling_server_uri)
+      parsed = URI.parse(uri)
       assert parsed.scheme == "ws"
       assert parsed.path == "/socket/websocket"
 
-      assert {:ok, token} = Signaling.AuthTokenTestHelper.token_from_uri(signaling_server_uri)
+      assert topic == "shared_link_conference:#{link_id}"
 
       assert {:ok,
               %{

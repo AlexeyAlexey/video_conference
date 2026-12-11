@@ -222,10 +222,11 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       assert response["participant_id"]
 
-      assert response["signaling_server_uri"] =~ ~r/^ws:\/\/.*\/websocket\?token=/
+      assert response["signaling_server_opts"]["uri"] =~ ~r/^ws:\/\/.*\/websocket$/
+      assert response["signaling_server_opts"]["token"]
     end
 
-    test "carries the signaling join token in signaling_server_uri", %{
+    test "carries the signaling join opts in signaling_server_opts", %{
       conn: conn,
       phone: phone
     } do
@@ -251,8 +252,14 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       response = json_response(conn, 200)
 
-      assert {:ok, token} =
-               Signaling.AuthTokenTestHelper.token_from_uri(response["signaling_server_uri"])
+      assert %{
+               "uri" => uri,
+               "topic" => topic,
+               "token" => token
+             } = response["signaling_server_opts"]
+
+      assert uri =~ ~r/^ws:\/\/.*\/websocket$/
+      assert topic == "shared_link_conference:#{link_id}"
 
       assert {:ok,
               %{
