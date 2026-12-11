@@ -6,7 +6,7 @@ defmodule SignalingServer.SharedLink.Participant do
   defstruct [:id, :name, audio_muted: false, video_muted: false]
 
   @type t :: %__MODULE__{
-          id: binary(),
+          id: integer(),
           name: binary() | nil,
           audio_muted: boolean(),
           video_muted: boolean()

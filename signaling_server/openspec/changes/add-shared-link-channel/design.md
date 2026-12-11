@@ -41,7 +41,7 @@ The issuer assigns `participant_id` per credentials call, but a client may reuse
 
 ### D5: Joken, RS256 pinned, public key from `JWT_PUBLIC_KEY`
 
-`SharedLink.Token` builds `Joken.Signer.create("RS256", %{"pem" => pem})` and `verify_and_validate` with a token config requiring `exp` (present + unexpired), `topic_prefix` equal to `"shared_link_conference:"`, `participant_id`, and `shared_link_id` (validated against the topic afterwards). The algorithm is pinned — never taken from the token's `alg` header. Same library (`{:joken, "~> 2.7"}`) and key format the backend issuer uses.
+`SharedLink.Token` builds `Joken.Signer.create("RS256", %{"pem" => pem})` and `verify_and_validate` with a token config requiring `exp` (present + unexpired), `topic_prefix` equal to `"shared_link_conference:"`, `participant_id` (integer), and `shared_link_id` (validated against the topic afterwards). The algorithm is pinned — never taken from the token's `alg` header. Same library (`{:joken, "~> 2.7"}`) and key format the backend issuer uses.
 
 ### D6: Config via `runtime.exs` + `dotenv -e` convention; committed test key pair
 

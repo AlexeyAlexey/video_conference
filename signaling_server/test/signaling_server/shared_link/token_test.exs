@@ -15,10 +15,10 @@ defmodule SignalingServer.SharedLink.TokenTest do
   end
 
   test "valid token verifies and returns claims" do
-    token = Tokens.mint(Tokens.valid_claims(@link_id, "p-1"))
+    token = Tokens.mint(Tokens.valid_claims(@link_id, 1))
 
     assert {:ok, claims} = Token.verify(token, @link_id)
-    assert claims["participant_id"] == "p-1"
+    assert claims["participant_id"] == 1
     assert claims["shared_link_id"] == @link_id
   end
 
@@ -54,6 +54,12 @@ defmodule SignalingServer.SharedLink.TokenTest do
 
   test "token without participant_id is rejected" do
     claims = Map.delete(Tokens.valid_claims(@link_id), "participant_id")
+
+    assert {:error, :unauthorized} = Token.verify(Tokens.mint(claims), @link_id)
+  end
+
+  test "token with a non-integer participant_id is rejected" do
+    claims = %{Tokens.valid_claims(@link_id) | "participant_id" => "abc"}
 
     assert {:error, :unauthorized} = Token.verify(Tokens.mint(claims), @link_id)
   end

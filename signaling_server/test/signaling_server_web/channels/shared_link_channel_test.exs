@@ -29,66 +29,66 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
 
   describe "join/3 authorization" do
     test "valid token joins with an empty roster" do
-      assert {:ok, %{participants: []}, _socket} = join_channel("p1")
+      assert {:ok, %{participants: []}, _socket} = join_channel(1)
     end
 
     test "missing token is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               subscribe_and_join(socket_for("p1"), SharedLinkChannel, @topic, %{})
+               subscribe_and_join(socket_for(1), SharedLinkChannel, @topic, %{})
     end
 
     test "malformed token is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               subscribe_and_join(socket_for("p1"), SharedLinkChannel, @topic, %{
+               subscribe_and_join(socket_for(1), SharedLinkChannel, @topic, %{
                  "token" => "not-a-jwt"
                })
     end
 
     test "token for a different shared link is rejected" do
-      token = Tokens.mint(Tokens.valid_claims("other-link", "p1"))
+      token = Tokens.mint(Tokens.valid_claims("other-link", 1))
 
       assert {:error, %{reason: "unauthorized"}} =
-               subscribe_and_join(socket_for("p1"), SharedLinkChannel, @topic, %{
+               subscribe_and_join(socket_for(1), SharedLinkChannel, @topic, %{
                  "token" => token
                })
     end
 
     test "token with a different topic_prefix is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel("p1", @link_id, &%{&1 | "topic_prefix" => "other_topic:"})
+               join_channel(1, @link_id, &%{&1 | "topic_prefix" => "other_topic:"})
     end
 
     test "expired token is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel("p1", @link_id, &%{&1 | "exp" => Joken.current_time() - 10})
+               join_channel(1, @link_id, &%{&1 | "exp" => Joken.current_time() - 10})
     end
 
     test "token without exp is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel("p1", @link_id, &Map.delete(&1, "exp"))
+               join_channel(1, @link_id, &Map.delete(&1, "exp"))
     end
 
     test "token without participant_id is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel("p1", @link_id, &Map.delete(&1, "participant_id"))
+               join_channel(1, @link_id, &Map.delete(&1, "participant_id"))
     end
 
     test "optional join param of the wrong type is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel("p1", @link_id, & &1, %{"audio_muted" => "yes"})
+               join_channel(1, @link_id, & &1, %{"audio_muted" => "yes"})
     end
 
     test "participant_name join param over 150 characters is rejected" do
       params = %{"participant_name" => String.duplicate("a", 151)}
 
-      assert {:error, %{reason: "unauthorized"}} = join_channel("p1", @link_id, & &1, params)
+      assert {:error, %{reason: "unauthorized"}} = join_channel(1, @link_id, & &1, params)
     end
 
     test "token signed by a different key is rejected" do
-      token = Tokens.mint(Tokens.valid_claims(@link_id, "p1"), Tokens.other_signer())
+      token = Tokens.mint(Tokens.valid_claims(@link_id, 1), Tokens.other_signer())
 
       assert {:error, %{reason: "unauthorized"}} =
-               subscribe_and_join(socket_for("p1"), SharedLinkChannel, @topic, %{
+               subscribe_and_join(socket_for(1), SharedLinkChannel, @topic, %{
                  "token" => token
                })
     end
@@ -96,17 +96,17 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
 
   describe "roster and presence" do
     test "join reply lists already-connected participants, not the joiner" do
-      {:ok, %{participants: []}, socket1} = join_channel("p1")
+      {:ok, %{participants: []}, socket1} = join_channel(1)
 
       :ok = Phoenix.PubSub.subscribe(SignalingServer.PubSub, @topic)
       push(socket1, "participant_name_updated", %{"name" => "Alice"})
-      assert_receive {:shared_link_event, "participant_name_updated", %{participant_id: "p1"}}
+      assert_receive {:shared_link_event, "participant_name_updated", %{participant_id: 1}}
 
-      {:ok, %{participants: roster}, _socket2} = join_channel("p2")
+      {:ok, %{participants: roster}, _socket2} = join_channel(2)
 
       assert roster == [
                %{
-                 participant_id: "p1",
+                 participant_id: 1,
                  participant_name: "Alice",
                  audio_muted: false,
                  video_muted: false
@@ -121,12 +121,12 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
         "video_muted" => true
       }
 
-      {:ok, _, _socket1} = join_channel("p1", @link_id, & &1, params)
-      {:ok, %{participants: roster}, _socket2} = join_channel("p2")
+      {:ok, _, _socket1} = join_channel(1, @link_id, & &1, params)
+      {:ok, %{participants: roster}, _socket2} = join_channel(2)
 
       assert [
                %{
-                 participant_id: "p1",
+                 participant_id: 1,
                  participant_name: "Alice",
                  audio_muted: true,
                  video_muted: true
@@ -135,41 +135,41 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
     end
 
     test "others are notified on join" do
-      {:ok, _, _socket1} = join_channel("p1")
-      {:ok, _, _socket2} = join_channel("p2")
+      {:ok, _, _socket1} = join_channel(1)
+      {:ok, _, _socket2} = join_channel(2)
 
-      assert_push "participant_joined", %{participant_id: "p2"}
+      assert_push "participant_joined", %{participant_id: 2}
       refute_push "participant_joined", _
     end
 
     test "others are notified on disconnect" do
-      {:ok, _, socket1} = join_channel("p1")
-      {:ok, _, _socket2} = join_channel("p2")
-      assert_push "participant_joined", %{participant_id: "p2"}
+      {:ok, _, socket1} = join_channel(1)
+      {:ok, _, _socket2} = join_channel(2)
+      assert_push "participant_joined", %{participant_id: 2}
 
       Process.unlink(socket1.channel_pid)
       leave(socket1)
 
-      assert_push "participant_left", %{participant_id: "p1"}
+      assert_push "participant_left", %{participant_id: 1}
     end
   end
 
   describe "participant state events" do
     test "participant_name_updated is rebroadcast with the sender's participant_id" do
-      {:ok, _, socket1} = join_channel("p1")
-      {:ok, _, _socket2} = join_channel("p2")
-      assert_push "participant_joined", %{participant_id: "p2"}
+      {:ok, _, socket1} = join_channel(1)
+      {:ok, _, _socket2} = join_channel(2)
+      assert_push "participant_joined", %{participant_id: 2}
 
       push(socket1, "participant_name_updated", %{"name" => "Alice"})
 
-      assert_push "participant_name_updated", %{participant_id: "p1", name: "Alice"}
+      assert_push "participant_name_updated", %{participant_id: 1, name: "Alice"}
       refute_push "participant_name_updated", _
     end
 
     test "participant_name_updated over 150 characters is rejected" do
-      {:ok, _, socket1} = join_channel("p1")
-      {:ok, _, _socket2} = join_channel("p2")
-      assert_push "participant_joined", %{participant_id: "p2"}
+      {:ok, _, socket1} = join_channel(1)
+      {:ok, _, _socket2} = join_channel(2)
+      assert_push "participant_joined", %{participant_id: 2}
 
       ref = push(socket1, "participant_name_updated", %{"name" => String.duplicate("a", 151)})
 
@@ -178,13 +178,13 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
     end
 
     test "mute events are rebroadcast with the sender's participant_id" do
-      {:ok, _, socket1} = join_channel("p1")
-      {:ok, _, _socket2} = join_channel("p2")
-      assert_push "participant_joined", %{participant_id: "p2"}
+      {:ok, _, socket1} = join_channel(1)
+      {:ok, _, _socket2} = join_channel(2)
+      assert_push "participant_joined", %{participant_id: 2}
 
       for event <- ~w(audio_muted audio_unmuted video_muted video_unmuted) do
         push(socket1, event, %{})
-        assert_push ^event, %{participant_id: "p1"}
+        assert_push ^event, %{participant_id: 1}
         refute_push ^event, _
       end
     end

@@ -14,7 +14,7 @@ defmodule SignalingServer.SharedLink.Token do
 
   Returns `{:ok, claims}` when the signature verifies against the configured
   public key and the token carries a present, unexpired `exp`, a
-  `participant_id`, a `shared_link_id` equal to `shared_link_id`, and a
+  an integer `participant_id`, a `shared_link_id` equal to `shared_link_id`, and a
   `topic_prefix` equal to `"shared_link_conference:"`.
   Any verification failure returns `{:error, :unauthorized}`.
   """
@@ -65,7 +65,7 @@ defmodule SignalingServer.SharedLink.Token do
     with true <- is_number(claims["exp"]),
          true <- claims["topic_prefix"] == "shared_link_conference:",
          true <- claims["shared_link_id"] == shared_link_id,
-         true <- is_binary(claims["participant_id"]) and claims["participant_id"] != "" do
+         true <- is_integer(claims["participant_id"]) do
       :ok
     else
       _ -> :error

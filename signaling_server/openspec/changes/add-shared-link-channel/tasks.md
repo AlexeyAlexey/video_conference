@@ -8,7 +8,7 @@
 
 ## 2. `SignalingServer.SharedLink` context
 
-- [x] 2.1 Create `SignalingServer.SharedLink.Token` — `verify(jwt, shared_link_id)`: RS256 signer from configured PEM, `verify_and_validate` requiring `exp` (present, unexpired), `topic_prefix` equal to `"shared_link_conference:"`, `participant_id`, and `shared_link_id` match; verify unit tests cover valid token, wrong link, expired, missing `exp`, missing `participant_id`, wrong-key signature, malformed input, missing key
+- [x] 2.1 Create `SignalingServer.SharedLink.Token` — `verify(jwt, shared_link_id)`: RS256 signer from configured PEM, `verify_and_validate` requiring `exp` (present, unexpired), `topic_prefix` equal to `"shared_link_conference:"`, `participant_id` (integer), and `shared_link_id` match; verify unit tests cover valid token, wrong link, expired, missing `exp`, missing `participant_id`, wrong-key signature, malformed input, missing key
 - [x] 2.2 Create `test/support` token-minting helper using the committed test private key; verify tests can mint tokens with arbitrary claims and `exp`
 
 ## 3. `ChannelState` GenServer

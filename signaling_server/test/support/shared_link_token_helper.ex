@@ -13,7 +13,7 @@ defmodule SignalingServer.Test.SharedLinkTokenHelper do
   def public_key_pem, do: fetch_pem!("JWT_PUBLIC_KEY")
 
   @doc "Claims for a token that verifies for `shared_link_id`."
-  def valid_claims(shared_link_id, participant_id \\ "participant-1") do
+  def valid_claims(shared_link_id, participant_id \\ 1) do
     %{
       "exp" => Joken.current_time() + 3_600,
       "participant_id" => participant_id,

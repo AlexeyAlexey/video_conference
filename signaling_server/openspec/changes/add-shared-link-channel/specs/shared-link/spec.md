@@ -7,7 +7,7 @@ Authorizes participant access to shared-link conference channels via JWT and rel
 ## ADDED Requirements
 
 ### Requirement: JWT authorization at channel join
-Joining `shared_link_conference:<shared_link_id>` SHALL require a JWT in the join payload. The server MUST verify the signature against the configured public key, require an `exp` claim that is present and not expired, require a `topic_prefix` claim equal to `"shared_link_conference:"`, require a `shared_link_id` claim equal to the topic's link id, and require a `participant_id` claim. Any verification failure SHALL reject the join with `%{reason: "unauthorized"}`.
+Joining `shared_link_conference:<shared_link_id>` SHALL require a JWT in the join payload. The server MUST verify the signature against the configured public key, require an `exp` claim that is present and not expired, require a `topic_prefix` claim equal to `"shared_link_conference:"`, require a `shared_link_id` claim equal to the topic's link id, and require an integer `participant_id` claim. Any verification failure SHALL reject the join with `%{reason: "unauthorized"}`.
 
 #### Scenario: Valid token joins
 - **WHEN** a client joins `shared_link_conference:abc` with a JWT signed by the trusted key, carrying `topic_prefix: "shared_link_conference:"`, `shared_link_id: "abc"`, a `participant_id`, and a future `exp`
