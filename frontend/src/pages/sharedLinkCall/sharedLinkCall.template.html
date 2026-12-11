@@ -9,33 +9,41 @@
       </div>
     </div>
 
-    <!-- Password form state -->
-    <div id="gatePassword" class="card bg-base-100 shadow-lg animate-fade-in-up hidden">
+    <!-- Join form state -->
+    <div id="gateJoin" class="card bg-base-100 shadow-lg animate-fade-in-up hidden">
       <div class="card-body items-center text-center">
         <div class="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center mb-2">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor"
             class="w-7 h-7 text-primary">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5"
-              d="M16.5 10.5V6.75a2.25 2.25 0 0 0-2.25-2.25h-6a2.25 2.25 0 0 0-2.25 2.25v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
+              d="M15.75 6a3.75 3.75 0 1 1-7.5 0 3.75 3.75 0 0 1 7.5 0ZM4.501 20.118a7.5 7.5 0 0 1 14.998 0A17.933 17.933 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" />
           </svg>
         </div>
-        <h2 class="card-title justify-center text-xl">Password required</h2>
-        <p class="text-sm opacity-60 -mt-1">Enter the password to join this conference</p>
+        <h2 class="card-title justify-center text-xl">Join conference</h2>
+        <p class="text-sm opacity-60 -mt-1">Enter your name to join this conference</p>
 
-        <form id="sharedLinkPasswordForm" class="w-full space-y-4 mt-2" action="#" method="post" novalidate>
+        <form id="sharedLinkJoinForm" class="w-full space-y-4 mt-2" action="#" method="post" novalidate>
           <div class="form-control">
+            <label class="label pb-1" for="sharedLinkNameInput">
+              <span class="label-text font-medium">Your name</span>
+            </label>
+            <input id="sharedLinkNameInput" name="participant_name" type="text" required maxlength="150"
+              placeholder="e.g. Jane Smith" autocomplete="name" class="input input-bordered w-full" />
+          </div>
+
+          <div class="form-control hidden" id="sharedLinkPasswordField">
             <label class="label pb-1" for="sharedLinkPasswordInput">
               <span class="label-text font-medium">Password</span>
             </label>
-            <input id="sharedLinkPasswordInput" name="password" type="password" required placeholder="••••••••"
+            <input id="sharedLinkPasswordInput" name="password" type="password" placeholder="••••••••"
               autocomplete="current-password" class="input input-bordered w-full" />
           </div>
 
-          <div id="sharedLinkPasswordError" class="hidden alert alert-error text-sm py-2" role="alert"></div>
+          <div id="sharedLinkJoinError" class="hidden alert alert-error text-sm py-2" role="alert"></div>
 
-          <button type="submit" id="sharedLinkPasswordSubmitBtn" class="btn btn-primary w-full">
-            <span class="loading loading-spinner loading-sm hidden" id="sharedLinkPasswordSpinner"></span>
-            <span id="sharedLinkPasswordBtnLabel">Join</span>
+          <button type="submit" id="sharedLinkJoinSubmitBtn" class="btn btn-primary w-full">
+            <span class="loading loading-spinner loading-sm hidden" id="sharedLinkJoinSpinner"></span>
+            <span id="sharedLinkJoinBtnLabel">Join</span>
           </button>
         </form>
       </div>

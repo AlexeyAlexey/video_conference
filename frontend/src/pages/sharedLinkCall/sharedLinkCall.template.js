@@ -141,24 +141,28 @@ export default function template(props = {}) {
 
   var conferenceCall = null;
 
-  // --- Shared link gate: check password requirement, then join ---
+  // --- Shared link gate: always show a join form (name, plus password when required) ---
   const gate = document.getElementById('sharedLinkGate');
   const gateLoading = document.getElementById('gateLoading');
-  const gatePassword = document.getElementById('gatePassword');
+  const gateJoin = document.getElementById('gateJoin');
   const gateError = document.getElementById('gateError');
   const gateErrorMessage = document.getElementById('gateErrorMessage');
   const gateRetryBtn = document.getElementById('gateRetryBtn');
-  const passwordForm = document.getElementById('sharedLinkPasswordForm');
+  const joinForm = document.getElementById('sharedLinkJoinForm');
+  const nameInput = document.getElementById('sharedLinkNameInput');
+  const passwordField = document.getElementById('sharedLinkPasswordField');
   const passwordInput = document.getElementById('sharedLinkPasswordInput');
-  const passwordError = document.getElementById('sharedLinkPasswordError');
-  const passwordSubmitBtn = document.getElementById('sharedLinkPasswordSubmitBtn');
-  const passwordSpinner = document.getElementById('sharedLinkPasswordSpinner');
-  const passwordBtnLabel = document.getElementById('sharedLinkPasswordBtnLabel');
+  const joinError = document.getElementById('sharedLinkJoinError');
+  const joinSubmitBtn = document.getElementById('sharedLinkJoinSubmitBtn');
+  const joinSpinner = document.getElementById('sharedLinkJoinSpinner');
+  const joinBtnLabel = document.getElementById('sharedLinkJoinBtnLabel');
+
+  let passwordRequired = false;
 
   function setGateState(state) {
     if (!gate) return;
     if (gateLoading) gateLoading.classList.toggle('hidden', state !== 'loading');
-    if (gatePassword) gatePassword.classList.toggle('hidden', state !== 'password');
+    if (gateJoin) gateJoin.classList.toggle('hidden', state !== 'join');
     if (gateError) gateError.classList.toggle('hidden', state !== 'error');
   }
 
@@ -173,22 +177,22 @@ export default function template(props = {}) {
     setGateState('error');
   }
 
-  function setPasswordLoading(loading) {
-    if (passwordSubmitBtn) passwordSubmitBtn.disabled = loading;
-    if (passwordSpinner) passwordSpinner.classList.toggle('hidden', !loading);
-    if (passwordBtnLabel) passwordBtnLabel.textContent = loading ? 'Joining…' : 'Join';
+  function setJoinLoading(loading) {
+    if (joinSubmitBtn) joinSubmitBtn.disabled = loading;
+    if (joinSpinner) joinSpinner.classList.toggle('hidden', !loading);
+    if (joinBtnLabel) joinBtnLabel.textContent = loading ? 'Joining…' : 'Join';
   }
 
-  function showPasswordError(message) {
-    if (!passwordError) return;
-    passwordError.textContent = message;
-    passwordError.classList.remove('hidden');
+  function showJoinError(message) {
+    if (!joinError) return;
+    joinError.textContent = message;
+    joinError.classList.toggle('hidden', !message);
   }
 
-  function joinConference(credentials) {
+  function joinConference(credentials, participantName) {
     conferenceCall = new ConferenceCall(
       credentials,
-      "currentParticipantName",
+      participantName,
       conferenceViewParticipantManager,
       localVideo
     );
@@ -201,50 +205,52 @@ export default function template(props = {}) {
     hideGate();
   }
 
-  function fetchCredentials(password) {
+  function fetchCredentials(password, participantName) {
     const params = { link_id: props.link_id };
     if (password) params.password = password;
     return publicSharedLinkConferenceCredentialsApi(params).then((credentials) => {
-      joinConference(credentials);
+      joinConference(credentials, participantName);
     });
   }
 
   function checkSharedLinkInfo() {
     setGateState('loading');
     getSharedLinkPublicInfo({ link_id: props.link_id }).then((info) => {
-      if (info && info.password_required) {
-        setGateState('password');
-        if (passwordInput) {
-          passwordInput.value = '';
-          passwordInput.focus();
-        }
-      } else {
-        return fetchCredentials();
-      }
+      passwordRequired = Boolean(info && info.password_required);
+      if (passwordField) passwordField.classList.toggle('hidden', !passwordRequired);
+      if (passwordInput) passwordInput.value = '';
+
+      setGateState('join');
+      if (nameInput) nameInput.focus();
     }).catch((e) => {
       console.error(e);
       showGateError('Unable to load the shared link. Please check your connection and try again.');
     });
   }
 
-  if (passwordForm) {
-    passwordForm.addEventListener('submit', (event) => {
+  if (joinForm) {
+    joinForm.addEventListener('submit', (event) => {
       event.preventDefault();
-      showPasswordError('');
-      if (passwordError) passwordError.classList.add('hidden');
+      showJoinError('');
 
-      const password = passwordInput ? passwordInput.value : '';
-      if (!password) {
-        showPasswordError('Please enter the password.');
+      const participantName = nameInput ? nameInput.value.trim() : '';
+      if (!participantName) {
+        showJoinError('Please enter your name.');
         return;
       }
 
-      setPasswordLoading(true);
-      fetchCredentials(password).catch((e) => {
+      const password = passwordInput ? passwordInput.value : '';
+      if (passwordRequired && !password) {
+        showJoinError('Please enter the password.');
+        return;
+      }
+
+      setJoinLoading(true);
+      fetchCredentials(password, participantName).catch((e) => {
         console.error(e);
-        setPasswordLoading(false);
+        setJoinLoading(false);
         const msg = (e && e.message) ? e.message : 'Invalid password. Please try again.';
-        showPasswordError(msg.charAt(0).toUpperCase() + msg.slice(1));
+        showJoinError(msg.charAt(0).toUpperCase() + msg.slice(1));
       });
     });
   }

@@ -19,7 +19,7 @@ defmodule VideoConference.Signaling.SharedLink.ConnectionCredentials do
       {:ok,
        %{
          "signaling_server_opts" => %{
-           "uri" => "#{url}/websocket",
+           "uri" => "#{url}",
            "topic" => "#{@topic_prefix}#{link_id}",
            "token" => jwt
          }

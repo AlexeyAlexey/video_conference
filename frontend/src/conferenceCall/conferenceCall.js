@@ -4,14 +4,13 @@ import { StreamServer } from "@/streamServer.js"
 // import { decodeChunk } from '@/utils/conference/decodeConferenceChunk.js';
 import { decodeConferenceVideoChunk } from '@/utils/conference/decodeConferenceVideoChunk.js';
 import { decodeConferenceAudioChunk } from '@/utils/conference/decodeConferenceAudioChunk.js';
-import { decodeConferenceEventChunk } from '@/utils/conference/decodeConferenceEventChunk.js';
 
-import { encodeEvent } from '@/utils/encodeEvent.js';
 import { UserStreamCamera } from '@/userStreamCamera.js';
 import { SoundPlayer } from '@/soundPlayer.js';
 import { eventDispatcher } from '@/eventDispatcher.js'
 import { ConferenceStreamParser } from "@/conferenceCall/conferenceStreamParser.js"
 import { ConferenceParticipantManager } from "@/conferenceCall/conferenceParticipantManager.js"
+import { ConferenceCallSignalingServer } from "@/conferenceCall/conferenceCallSignalingServer.js"
 
 
 export class ConferenceCall {
@@ -24,20 +23,16 @@ export class ConferenceCall {
 
 		this.streamServerVideoUri = stream_server_credentials.stream_server_video_uri || null; // streamServerVideoUri;
 		this.streamServerAudioUri = stream_server_credentials.stream_server_audio_uri || null //streamServerAudioUri;
-		this.streamServerEventUri = stream_server_credentials.stream_server_event_uri || null //streamServerAudioUri;
 
 
 		this.streamServerVideoCertHash = stream_server_credentials.stream_server_video_server_cert_hash || null //streamServerAudioUri;
 		this.streamServerAudioCertHash = stream_server_credentials.stream_server_audio_server_cert_hash || null //streamServerAudioUri;
-		this.streamServerEventCertHash = stream_server_credentials.stream_server_event_server_cert_hash || null //streamServerAudioUri;
 
 		this.videoStream = null;
 		this.audioStream = null;
-		this.eventStream = null;
 
 		// this.initVideoStream();
 		this.initAudioStream();
-		this.initEventStream();
 
 		this.userStreamCamera = new UserStreamCamera(
 			currentParticipantVideoElement,
@@ -69,7 +64,71 @@ export class ConferenceCall {
 
 		this.currentParticipantName = currentParticipantName || "";
 		this.viewParticipantManager = viewParticipantManager;
-		this.participantManager = new ConferenceParticipantManager(viewParticipantManager)
+		this.participantManager = new ConferenceParticipantManager(
+			viewParticipantManager,
+			stream_server_credentials.participant_id)
+
+		this.signalingServer = new ConferenceCallSignalingServer(
+			stream_server_credentials.signaling_server_opts,
+			{
+				participant_name: this.currentParticipantName || null,
+				audio_muted: !(opts.audioEnabled ?? true),
+				video_muted: !(opts.cameraEnabled ?? false)
+			});
+		this.#subscribeToSignaling();
+	}
+
+	#subscribeToSignaling() {
+		// Full roster on every join/rejoin: add listed participants and drop
+		// tracked ones absent from the roster (covers missed participant_left
+		// events during a reconnect gap).
+		this.signalingServer.on('participants', (participants) => {
+			const rosterIds = new Set(participants.map((p) => String(p.participant_id)));
+
+			for (const p of participants) {
+				this.participantManager.add(p.participant_id, p.participant_name);
+				this.viewParticipantManager.setAudioMuted(p.participant_id, Boolean(p.audio_muted));
+				this.viewParticipantManager.setVideoMuted(p.participant_id, Boolean(p.video_muted));
+			}
+
+			for (const participantId of [...this.participantManager.participants.keys()]) {
+				if (!rosterIds.has(String(participantId))) {
+					this.participantManager.remove(participantId);
+				}
+			}
+		});
+
+		this.signalingServer.on('participant_joined', (p) => {
+			this.participantManager.add(p.participant_id, p.participant_name);
+			this.viewParticipantManager.setAudioMuted(p.participant_id, Boolean(p.audio_muted));
+			this.viewParticipantManager.setVideoMuted(p.participant_id, Boolean(p.video_muted));
+		});
+
+		this.signalingServer.on('participant_left', ({ participant_id }) => {
+			this.participantManager.remove(participant_id);
+		});
+
+		// participant_name_updated payloads use `name` (not `participant_name`).
+		this.signalingServer.on('participant_name_updated', ({ participant_id, name }) => {
+			this.participantManager.add(participant_id, name);
+			this.participantManager.renameParticipant(participant_id, name);
+		});
+
+		this.signalingServer.on('audio_muted', ({ participant_id }) => {
+			this.viewParticipantManager.setAudioMuted(participant_id, true);
+		});
+
+		this.signalingServer.on('audio_unmuted', ({ participant_id }) => {
+			this.viewParticipantManager.setAudioMuted(participant_id, false);
+		});
+
+		this.signalingServer.on('video_muted', ({ participant_id }) => {
+			this.viewParticipantManager.setVideoMuted(participant_id, true);
+		});
+
+		this.signalingServer.on('video_unmuted', ({ participant_id }) => {
+			this.viewParticipantManager.setVideoMuted(participant_id, false);
+		});
 	}
 
 	initVideoStream() {
@@ -103,22 +162,9 @@ export class ConferenceCall {
 		};
 	}
 
-	initEventStream() {
-		if (this.eventStream) return
-
-		if (this.streamServerEventUri) {
-
-			this.eventStream = new StreamServer(this.streamServerEventUri,
-				this.streamServerEventCertHash,
-				new ConferenceStreamParser(1024 * 1024),
-				{
-					initUnidirectionalStreamWriter: false,
-					initUnidirectionalStreamReader: false
-				});
-		}
-	}
-
 	start() {
+		this.signalingServer.connect();
+
 		this.startVideoStream();
 
 		if (this.audioStream !== null) {
@@ -136,19 +182,6 @@ export class ConferenceCall {
 
 				});
 		}
-
-		if (this.eventStream !== null) {
-			this.eventStream.connect()
-				.catch((e) => { console.info(`cannot connect to a server for event streaming error: ${e}`) })
-				.then(() => {
-
-
-					console.info('event stream connected')
-					this.startEventReading();
-
-				});
-		}
-		// this.#sendEvent(`name:${this.currentParticipantName}`);
 	}
 
 	end() {
@@ -163,9 +196,7 @@ export class ConferenceCall {
 			this.audioStream.disconnect('user_ended_call');
 		};
 
-		if (this.eventStream !== null) {
-			this.eventStream.disconnect('user_ended_call');
-		};
+		this.signalingServer.disconnect();
 
 		eventDispatcher.emit("conference-call-ended", { reason: 'reason' })
 
@@ -212,55 +243,28 @@ export class ConferenceCall {
 	}
 
 	enableVideo() {
-		this.#sendEvent({});
 		this.userStreamCamera.enableVideo();
+		this.signalingServer.setVideoMuted(false);
 	}
 
 	disableVideo() {
 		this.userStreamCamera.disableVideo();
+		this.signalingServer.setVideoMuted(true);
 	}
 
 	enableAudio() {
 		this.userStreamCamera.enableAudio();
+		this.signalingServer.setAudioMuted(false);
 	}
 
 	disableAudio() {
 		this.userStreamCamera.disableAudio();
-	}
-
-	#sendEvent(info) {
-
-		encodeEvent({ eventName: "NameIsSet", name: "Alex" }).then(finalBuffer => {
-
-			// console.log(finalBuffer)
-			this.eventStream.write(finalBuffer);
-
-
-		}).catch((e) => {
-			console.error('Error ConferenceCall encodeEvent: ', e);
-		});
+		this.signalingServer.setAudioMuted(true);
 	}
 
 	setParticipantName(name) {
-		this.#sendEvent(name);
-	}
-
-
-	async #processEvent(event) {
-
-		switch (event.event_name) {
-			case "NameIsSet":
-				this.participantManager.renameParticipant(event.participantId, event.name);
-				break;
-
-			case "participant_left":
-				this.participantManager.remove(event.participant_id);
-
-				break;
-
-			default:
-				console.info(`An event processing is not implemented ${event.eventName}`);
-		}
+		this.currentParticipantName = name;
+		this.signalingServer.setName(name);
 	}
 
 
@@ -374,27 +378,6 @@ export class ConferenceCall {
 
 		})
 	}
-
-	async startEventReading() {
-		this.eventStream.reader((value) => {
-			if (value) {
-				try {
-					const decoded = decodeConferenceEventChunk(value);
-
-					// Remove after debuging
-					console.log(decoded);
-
-					this.#processEvent(decoded.body);
-
-				} catch (error) {
-					console.info("Stream Video reader error:", error);
-				}
-
-			}
-		});
-	}
-
-
 
 
 
