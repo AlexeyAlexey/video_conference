@@ -11,6 +11,7 @@ defmodule VideoConference.Application do
       VideoConferenceWeb.Telemetry,
       VideoConference.Repo,
       VideoConference.StreamServerAdminPortal.Repo,
+      VideoConference.SignalingServerAdminPortal.Repo,
       VideoConference.StreamServerAdminPortal.EventStore.ListenersSupervisor,
       {DNSCluster, query: Application.get_env(:video_conference, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: VideoConference.PubSub},

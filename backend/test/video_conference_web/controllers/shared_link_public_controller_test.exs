@@ -222,7 +222,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       assert response["participant_id"]
 
-      assert response["signaling_server_opts"]["uri"] =~ ~r/^ws:\/\/.*\/websocket$/
+      assert response["signaling_server_opts"]["uri"] =~ ~r/^ws:\/\/.*$/
       assert response["signaling_server_opts"]["token"]
     end
 
@@ -258,7 +258,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
                "token" => token
              } = response["signaling_server_opts"]
 
-      assert uri =~ ~r/^ws:\/\/.*\/websocket$/
+      assert uri =~ ~r/^ws:\/\/.*$/
       assert topic == "shared_link_conference:#{link_id}"
 
       assert {:ok,

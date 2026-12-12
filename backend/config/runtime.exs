@@ -112,6 +112,10 @@ if config_env() == :prod do
     database: System.get_env("STREAM_SERVER_ADMIN_DATABASE_PATH"),
     pool_size: 3
 
+  config :video_conference, VideoConference.SignalingServerAdminPortal.Repo,
+    database: System.get_env("SIGNALING_SERVER_ADMIN_DATABASE_PATH"),
+    pool_size: 3
+
   config :video_conference, :stream_server_keys,
     encryption_secret:
       System.get_env("SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY") ||

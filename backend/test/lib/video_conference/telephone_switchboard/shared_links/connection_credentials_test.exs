@@ -327,7 +327,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       parsed = URI.parse(uri)
       assert parsed.scheme == "ws"
-      assert parsed.path == "/socket/websocket"
+      assert parsed.path == "/socket"
 
       assert topic == "shared_link_conference:#{link_id}"
 

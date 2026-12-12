@@ -61,6 +61,8 @@ defmodule VideoConferenceWeb.Router do
 
   forward "/stream-server-admin", VideoConferenceWeb.StreamServerAdminPortal.Router
 
+  forward "/signaling-server-admin", VideoConferenceWeb.SignalingServerAdminPortal.Router
+
   # Other scopes may use custom stacks.
   # scope "/api", VideoConferenceWeb do
   #   pipe_through :api

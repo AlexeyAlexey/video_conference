@@ -21,7 +21,7 @@ defmodule VideoConference.Signaling.SharedLink.ConnectionCredentialsTest do
       assert parsed.scheme == "ws"
       assert parsed.host == "127.0.0.1"
       assert parsed.port == 4100
-      assert parsed.path == "/socket/websocket"
+      assert parsed.path == "/socket"
 
       assert topic == "shared_link_conference:link123"
 

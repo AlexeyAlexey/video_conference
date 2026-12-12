@@ -42,8 +42,18 @@ config :video_conference, VideoConference.StreamServerAdminPortal.Repo,
     type: :utc_datetime
   ]
 
+config :video_conference, VideoConference.SignalingServerAdminPortal.Repo,
+  priv: "priv/signaling_server_admin_portal_repo",
+  migration_timestamps: [
+    type: :utc_datetime
+  ]
+
 config :video_conference,
-  ecto_repos: [VideoConference.Repo, VideoConference.StreamServerAdminPortal.Repo]
+  ecto_repos: [
+    VideoConference.Repo,
+    VideoConference.StreamServerAdminPortal.Repo,
+    VideoConference.SignalingServerAdminPortal.Repo
+  ]
 
 # Listener modules subscribed to the stream server admin portal event
 # store; each runs under EventStore.ListenersSupervisor at boot.
