@@ -14,6 +14,7 @@ This is a **monorepo** containing all the apps that make up the stack. Each app 
 | Frontend | [`frontend/`](frontend/) | Video conferencing PWA — Vite + vanilla JS, WebCodecs encode/decode, Tailwind + DaisyUI | [frontend/README.md](frontend/README.md) |
 | Backend | [`backend/`](backend/) | Phoenix 1.8 API + Channels — phone auth, phone book, shared links, call signalling, admin portals. SQLite via `ecto_sqlite3` | [backend/README.md](backend/README.md) |
 | Stream server | [`stream_server/`](stream_server/) | Elixir HTTP/3 (WebTransport) media relay built on `wtransport` — authenticated rooms that fan out audio/video packets | [stream_server/README.md](stream_server/README.md) |
+| Signaling server | [`signaling_server/`](signaling_server/) | Phoenix WebSocket channel for shared-link conferences — verifies join JWTs, tracks each conference's participant roster, relays name/mute state between participants | [signaling_server/README.md](signaling_server/README.md) |
 | Docker | [`docker/`](docker/) | Docker Compose stack that runs all three apps together behind nginx (local dev all-in-one setup) | [docker/README.md](docker/README.md) |
 
 ## How it works
@@ -22,17 +23,21 @@ This is a **monorepo** containing all the apps that make up the stack. Each app 
 Browser (frontend)
   │  HTTPS — SPA + REST API + Phoenix Channels (signalling)
   ▼
-backend (Phoenix) ── signs stream-server JWTs (RSA private key)
+backend (Phoenix) ── signs stream-server + signaling JWTs (RSA private key)
   ▲
   │  WebTransport (HTTP/3) — audio/video media streams
   │  stream_server verifies the JWT (RSA public key)
   ▼
 stream_server (media relay)
+
+Browser ── WebSocket (Phoenix Channel) ──▶ signaling_server
+        verifies the join JWT (same RSA public key)
 ```
 
 - **Signalling** (who is calling whom, shared-link management, auth) runs over Phoenix Channels and REST APIs on the backend.
 - **Media** (video/audio) flows directly between the browser and the stream server over WebTransport, so it isn't blocked by the WebSocket channel.
 - The backend signs JWTs (RS256) that the stream server verifies to authenticate participants and place them in rooms.
+- **Shared-link conference presence**: the public `conference_credentials` endpoint returns `signaling_server_opts` (`uri`, `topic`, `token`). The browser joins `shared_link_conference:<link_id>` on the signaling server, which verifies the JWT (`topic_prefix`, `shared_link_id`, integer `participant_id`, `exp` claims) and relays the participant roster plus `participant_joined` / `participant_left` / name / mute events between connected guests.
 
 ## Running
 
@@ -41,6 +46,7 @@ stream_server (media relay)
   - [frontend/README.md](frontend/README.md) — `npm install`, `npm run dev`, Vitest
   - [backend/README.md](backend/README.md) — `dotenv -e .env iex -S mix phx.server`, `dotenv -e .env.test mix test`
   - [stream_server/README.md](stream_server/README.md) — `dotenv -e .env iex -S mix` (requires a Rust toolchain for the `wtransport` NIF)
+  - [signaling_server/README.md](signaling_server/README.md) — `dotenv -e .env mix phx.server`, `dotenv -e .env.test mix test` (requires `JWT_PUBLIC_KEY`)
 
 ## Initializing a fresh deployment
 
