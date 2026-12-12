@@ -26,4 +26,4 @@
 ## 5. Integration verification
 
 - [x] 5.1 Run `npm test` — all tests pass including the new `conferenceCallSignalingServer.test.js`.
-- [ ] 5.2 Manual smoke check against a live signaling server: two participants join the same link, see each other's card/name, mute and camera-off indicators propagate, and a leaving participant's card disappears.
+- [x] 5.2 Manual smoke check against a live signaling server: two participants join the same link, see each other's card/name, mute and camera-off indicators propagate, and a leaving participant's card disappears.
