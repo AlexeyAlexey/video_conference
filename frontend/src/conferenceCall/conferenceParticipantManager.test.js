@@ -35,17 +35,18 @@ describe('ConferenceParticipantManager', () => {
     expect(view.added).toEqual([[8, 'other']]);
   });
 
-  it('lazily adds an unknown participant on media chunks', () => {
+  it('ignores media chunks for unknown participants (no lazy add)', () => {
     const view = fakeView();
     const manager = new ConferenceParticipantManager(view);
 
     manager.playVideo(7, { body: 'chunk' });
+    manager.playAudio(7, { body: 'chunk' });
 
-    expect(manager.participants.has(7)).toBe(true);
-    expect(manager.participants.get(7).videoChunks).toHaveLength(1);
+    expect(manager.participants.has(7)).toBe(false);
+    expect(view.added).toEqual([]);
   });
 
-  it('does not lazily re-add a participant after remove() (browser close)', () => {
+  it('does not re-add a participant on late chunks after remove() (browser close)', () => {
     const view = fakeView();
     const manager = new ConferenceParticipantManager(view);
 
@@ -58,27 +59,20 @@ describe('ConferenceParticipantManager', () => {
     expect(view.added).toEqual([[7, 'Jane']]);
   });
 
-  it('suppresses lazy add after remove() even if the participant was never tracked', () => {
-    const view = fakeView();
-    const manager = new ConferenceParticipantManager(view);
-
-    manager.remove(7);
-    manager.playVideo(7, { body: 'late chunk' });
-
-    expect(manager.participants.has(7)).toBe(false);
-    expect(view.added).toEqual([]);
-  });
-
-  it('re-adding via add() after remove() clears the suppression (rejoin)', () => {
+  it('plays chunks for tracked participants, and works again after a re-add (rejoin)', () => {
     const view = fakeView();
     const manager = new ConferenceParticipantManager(view);
 
     manager.add(7, 'Jane');
+    manager.playVideo(7, { body: 'one' });
     manager.remove(7);
+    manager.playVideo(7, { body: 'dropped' });
     manager.add(7, 'Jane');
-    manager.playVideo(7, { body: 'chunk' });
+    manager.playVideo(7, { body: 'two' });
+    manager.playAudio(7, { body: 'three' });
 
     expect(manager.participants.has(7)).toBe(true);
-    expect(manager.participants.get(7).videoChunks).toHaveLength(1);
+    expect(manager.participants.get(7).videoChunks).toEqual([{ body: 'two' }]);
+    expect(manager.participants.get(7).audioChunks).toEqual([{ body: 'three' }]);
   });
 });
