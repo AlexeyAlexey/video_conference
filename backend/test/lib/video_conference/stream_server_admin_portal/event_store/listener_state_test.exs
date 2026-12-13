@@ -1,7 +1,7 @@
 defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerStateTest do
   use VideoConference.DataCase, async: false
 
-  alias VideoConference.StreamServerAdminPortal.EventStore.ListenerState
+  alias VideoConference.EventStore.ListenerState
   alias VideoConference.StreamServerAdminPortal.Repo, as: PortalRepo
 
   defp listener_state_fixture(attrs \\ %{}) do

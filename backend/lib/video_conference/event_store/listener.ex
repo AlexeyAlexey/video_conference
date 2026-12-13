@@ -1,14 +1,13 @@
-defmodule VideoConference.StreamServerAdminPortal.EventStore.Listener do
+defmodule VideoConference.EventStore.Listener do
   @moduledoc """
-  Behaviour and `use` macro for stream server admin portal event store
-  listeners.
+  Behaviour and `use` macro for event store listeners.
 
   A listener subscribes to an explicit list of event modules and
   receives each matching stored event's decoded struct through
   `c:handle_event/1`, in ascending `seq` order:
 
       defmodule MyListener do
-        use VideoConference.StreamServerAdminPortal.EventStore.Listener,
+        use VideoConference.EventStore.Listener,
           name: "my-listener",
           description: "keeps a projection up to date",
           events: [
@@ -42,7 +41,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.Listener do
   succeeded but whose cursor write was lost is delivered again, so
   handlers must be idempotent. When the retry budget is exhausted the
   listener is durably marked `failed` and stops until resumed through
-  `EventStore.resume_listener/1`.
+  the portal store's `resume_listener/1`.
   """
 
   @doc """
@@ -56,11 +55,9 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.Listener do
 
   defmacro __using__(opts) do
     quote bind_quoted: [opts: opts] do
-      @behaviour VideoConference.StreamServerAdminPortal.EventStore.Listener
+      @behaviour VideoConference.EventStore.Listener
 
-      @event_store_listener_config VideoConference.StreamServerAdminPortal.EventStore.Listener.__config__(
-                                     opts
-                                   )
+      @event_store_listener_config VideoConference.EventStore.Listener.__config__(opts)
 
       @doc false
       def __listener__, do: @event_store_listener_config

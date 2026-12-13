@@ -1,6 +1,6 @@
-defmodule VideoConference.StreamServerAdminPortal.EventStore.Event do
+defmodule VideoConference.EventStore.Event do
   @moduledoc """
-  A persisted domain event in the stream server admin portal event store.
+  A persisted domain event in an event store.
 
   `seq` is a rowid-backed integer primary key giving a total insertion
   order and doubling as the read cursor. `stream_id` is an opaque string

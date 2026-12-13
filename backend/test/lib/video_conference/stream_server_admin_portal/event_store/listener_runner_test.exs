@@ -1,15 +1,10 @@
 defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest do
   use VideoConference.DataCase, async: false
 
+  alias VideoConference.EventStore.{Event, ListenerRunner, ListenerState}
   alias VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
   alias VideoConference.StreamServerAdminPortal.EventStore
-
-  alias VideoConference.StreamServerAdminPortal.EventStore.{
-    Event,
-    ListenerRunner,
-    ListenerState,
-    ListenersSupervisor
-  }
+  alias VideoConference.StreamServerAdminPortal.EventStore.ListenersSupervisor
 
   alias VideoConference.StreamServerAdminPortal.Repo, as: PortalRepo
   alias VideoConference.StreamServerAdminPortalFixtures
@@ -29,7 +24,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
   end
 
   defmodule RecordingListener do
-    use VideoConference.StreamServerAdminPortal.EventStore.Listener,
+    use VideoConference.EventStore.Listener,
       name: "recording-listener",
       description: "records delivered events",
       events: [
@@ -45,7 +40,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
   end
 
   defmodule RaisingListener do
-    use VideoConference.StreamServerAdminPortal.EventStore.Listener,
+    use VideoConference.EventStore.Listener,
       name: "raising-listener",
       description: "always raises",
       events: [
@@ -63,7 +58,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
   end
 
   defmodule OtherBootListener do
-    use VideoConference.StreamServerAdminPortal.EventStore.Listener,
+    use VideoConference.EventStore.Listener,
       name: "other-boot-listener",
       events: [
         VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
@@ -129,7 +124,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
   defp listener_state(name), do: PortalRepo.get_by!(ListenerState, name: name)
 
   defp start_runner(module) do
-    DynamicSupervisor.start_child(ListenersSupervisor, {ListenerRunner, module})
+    DynamicSupervisor.start_child(ListenersSupervisor, {ListenerRunner, {EventStore, module}})
   end
 
   defp eventually(assertion, attempts \\ 50)

@@ -3,8 +3,8 @@ defmodule VideoConference.StreamServerAdminPortal.EventStoreTest do
 
   alias Ecto.Multi
   alias VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
+  alias VideoConference.EventStore.{Event, Stream}
   alias VideoConference.StreamServerAdminPortal.EventStore
-  alias VideoConference.StreamServerAdminPortal.EventStore.{Event, Stream}
   alias VideoConference.StreamServerAdminPortal.Repo, as: PortalRepo
 
   defp event_fixture(attrs \\ %{}) do

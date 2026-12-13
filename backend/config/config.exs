@@ -61,6 +61,12 @@ config :video_conference, :stream_server_admin_portal,
   event_listeners: [],
   event_listener_poll_interval: 1_000
 
+# Listener modules subscribed to the signaling server admin portal
+# event store; each runs under EventStore.ListenersSupervisor at boot.
+config :video_conference, :signaling_server_admin_portal,
+  event_listeners: [],
+  event_listener_poll_interval: 1_000
+
 # Configures the mailer
 #
 # By default it uses the "Local" adapter which stores the emails

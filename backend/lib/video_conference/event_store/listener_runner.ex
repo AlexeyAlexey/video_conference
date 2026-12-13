@@ -1,53 +1,61 @@
-defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunner do
+defmodule VideoConference.EventStore.ListenerRunner do
   @moduledoc """
   One supervised process per event store listener.
 
+  Each runner is started with a `{store_module, listener_module}` tuple:
+  `store_module` is a portal's `use VideoConference.EventStore` module
+  whose `__event_store__/0` config supplies the repo, poll interval, and
+  `get_events/2`; `listener_module` is a `use
+  VideoConference.EventStore.Listener` module providing the declaration
+  and `handle_event/1`. The runner registers under `name:
+  listener_module`.
+
   On start it upserts the listener's `event_listeners` row (metadata
-  comes from `module.__listener__/0`, the row carries the durable
-  cursor and status) and refuses to start while the persisted status is
-  `"failed"`. It then polls `EventStore.get_events/2` for the declared
-  event types after `last_seen_seq`, dispatches each decoded event
-  struct to `module.handle_event/1` in ascending `seq` order, and
-  advances the durable cursor after every acknowledged event.
+  comes from `listener_module.__listener__/0`, the row carries the
+  durable cursor and status) and refuses to start while the persisted
+  status is `"failed"`. It then polls `store_module.get_events/2` for
+  the declared event types after `last_seen_seq`, dispatches each
+  decoded event struct to `listener_module.handle_event/1` in ascending
+  `seq` order, and advances the durable cursor after every acknowledged
+  event.
 
   A failed event is retried with exponential backoff (`backoff * 2^(n-1)`
   capped at `max_backoff`); raised exceptions are rescued and treated as
   failures. When the retry budget is exhausted the row is marked
   `"failed"` with `last_error` and the runner halts — children are
-  `:temporary`, so it stays down until `EventStore.resume_listener/1`.
+  `:temporary`, so it stays down until the store's `resume_listener/1`.
   """
   use GenServer
 
   require Logger
 
-  alias VideoConference.StreamServerAdminPortal.EventStore
-  alias VideoConference.StreamServerAdminPortal.EventStore.ListenerState
-  alias VideoConference.StreamServerAdminPortal.Repo
+  alias VideoConference.EventStore.ListenerState
 
   @poll_interval 1_000
 
-  def start_link(module) do
-    GenServer.start_link(__MODULE__, module, name: module)
+  def start_link({store, module}) do
+    GenServer.start_link(__MODULE__, {store, module}, name: module)
   end
 
-  def child_spec(module) do
+  def child_spec({store, module}) do
     %{
       id: {__MODULE__, module},
-      start: {__MODULE__, :start_link, [module]},
+      start: {__MODULE__, :start_link, [{store, module}]},
       restart: :temporary
     }
   end
 
   @impl true
-  def init(module) do
+  def init({store, module}) do
     config = module.__listener__()
 
-    case upsert_listener(config) do
+    case upsert_listener(store, config) do
       {:ok, %ListenerState{status: "failed"}} ->
         :ignore
 
       {:ok, listener} ->
         state = %{
+          store: store,
           module: module,
           config: config,
           listener: listener,
@@ -70,7 +78,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunner do
   defp poll(state) do
     case drain(state) do
       {:ok, state} ->
-        Process.send_after(self(), :poll, poll_interval())
+        Process.send_after(self(), :poll, poll_interval(state.store))
         {:noreply, state}
 
       {:failed, state} ->
@@ -80,7 +88,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunner do
 
   defp drain(state) do
     state.config.events
-    |> fetch_events(state.cursor)
+    |> fetch_events(state.store, state.cursor)
     |> Enum.reduce_while({:ok, state}, fn event, {:ok, acc} ->
       case deliver(acc, event) do
         {:ok, acc} -> {:cont, {:ok, acc}}
@@ -89,8 +97,8 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunner do
     end)
   end
 
-  defp fetch_events(event_types, cursor) do
-    EventStore.get_events(event_types, cursor)
+  defp fetch_events(event_types, store, cursor) do
+    store.get_events(event_types, cursor)
   rescue
     exception ->
       Logger.error(
@@ -138,7 +146,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunner do
     listener =
       state.listener
       |> ListenerState.changeset(%{last_seen_seq: seq})
-      |> Repo.update!()
+      |> repo(state).update!()
 
     %{state | listener: listener, cursor: seq}
   end
@@ -154,24 +162,26 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunner do
         status: "failed",
         last_error: "seq #{event.seq}: #{reason}"
       })
-      |> Repo.update!()
+      |> repo(state).update!()
 
     %{state | listener: listener}
   end
 
-  defp upsert_listener(config) do
+  defp upsert_listener(store, config) do
     %ListenerState{}
     |> ListenerState.changeset(%{name: config.name, description: config.description})
-    |> Repo.insert(
+    |> store.__event_store__().repo.insert(
       on_conflict: [set: [description: config.description]],
       conflict_target: :name,
       returning: true
     )
   end
 
-  defp poll_interval do
+  defp repo(state), do: state.store.__event_store__().repo
+
+  defp poll_interval(store) do
     :video_conference
-    |> Application.get_env(:stream_server_admin_portal, [])
+    |> Application.get_env(store.__event_store__().config_key, [])
     |> Keyword.get(:event_listener_poll_interval, @poll_interval)
   end
 end

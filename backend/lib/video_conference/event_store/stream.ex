@@ -1,6 +1,6 @@
-defmodule VideoConference.StreamServerAdminPortal.EventStore.Stream do
+defmodule VideoConference.EventStore.Stream do
   @moduledoc """
-  An event stream in the stream server admin portal event store.
+  An event stream in an event store.
 
   `stream_id` is the opaque, unique identity of the stream (e.g. an
   aggregate's id — a UUID or any other non-empty string). `version` is

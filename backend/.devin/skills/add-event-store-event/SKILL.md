@@ -1,22 +1,28 @@
 ---
 name: add-event-store-event
-description: Recipe for adding a named domain event to the stream server admin portal event store — a defstruct event module under the context's events/ folder wired into the mutation via Ecto.Multi + EventStore.append. Use whenever a StreamServerAdminPortal context mutation should record a domain event on an aggregate's stream; the event store currently exists only in that context.
+description: Recipe for adding a named domain event to an admin portal event store — a defstruct event module under the context's events/ folder wired into the mutation via Ecto.Multi + EventStore.append. Use whenever a StreamServerAdminPortal or SignalingServerAdminPortal context mutation should record a domain event on an aggregate's stream.
 ---
 
 # Adding a named event-store event
 
-> **Scope:** this recipe applies to the `StreamServerAdminPortal` context —
-> the event store (`EventStore`, `Event`, `Stream`, listeners) lives in
-> `lib/video_conference/stream_server_admin_portal/` and no other context has
-> one for now.
+> **Scope:** this recipe applies to the `StreamServerAdminPortal` and
+> `SignalingServerAdminPortal` contexts — both portals share the
+> `VideoConference.EventStore` kernel (`lib/video_conference/event_store.ex`
+> + `event_store/`) through thin per-portal wrappers, each with its own
+> database, config key, and listeners supervisor.
 
 ## Why
 
-The portal's `EventStore` (`lib/video_conference/stream_server_admin_portal/event_store.ex`)
+Each portal's `EventStore` (e.g.
+`lib/video_conference/stream_server_admin_portal/event_store.ex`,
+`lib/video_conference/signaling_server_admin_portal/event_store.ex`) is a
+thin `use VideoConference.EventStore, repo: ..., config: ...` module that
 records every domain event as a row whose `event_type` is the event module's
 name and whose `payload` is the struct via `:erlang.term_to_binary/1`. Events
 must commit atomically with the record change they describe, so they are
-always appended inside the same `Ecto.Multi` transaction as the mutation.
+always appended inside the same `Ecto.Multi` transaction as the mutation —
+and that transaction must run on the *same* portal's `Repo` (an append merged
+into another repo's transaction writes rows to the wrong database).
 
 ## What you need to know first
 
@@ -42,8 +48,10 @@ Before writing the event module, pin down four things:
 A domain event is a plain `defstruct` — no schema, no changeset — with a
 `new/1` constructor that maps fields off the entity struct:
 
-- File lives under the context's `events/` folder:
-  `lib/video_conference/stream_server_admin_portal/<context>/events/<event_name>.ex`
+- File lives under the portal context's `events/` folder:
+  `lib/video_conference/<portal>/<context>/events/<event_name>.ex`
+  (e.g. `stream_server_admin_portal/applications/events/`,
+  `signaling_server_admin_portal/<context>/events/`).
 - Module stays in the context's **flat** namespace
   (`...Applications.ApplicationWasRenamed`), not an `Events.*` sub-namespace.
 - Name it in the **past tense** describing what happened:
@@ -122,6 +130,10 @@ end)
   decoded with `binary_to_term`, and `event_type` is the module name string.
   Renaming or moving a module orphans every stored row of that type. This is
   why event modules live in the context's flat namespace.
+- **Same-portal transactions only** — always merge `EventStore.append` into
+  a `Multi` run by that portal's own `Repo`. `append` writes to whatever repo
+  executes the transaction; crossing portals silently lands rows in the
+  wrong database.
 - **No-op mutations still emit** — e.g. enabling an already-enabled record
   still bumps `lock_version` and stores the event; the event records that the
   operation ran. Subscribers must be idempotent.

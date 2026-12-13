@@ -1,4 +1,4 @@
-defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerState do
+defmodule VideoConference.EventStore.ListenerState do
   @moduledoc """
   Durable state of a single event store listener.
 
@@ -8,7 +8,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerState do
   table — it only advances after the listener's handler acknowledges an
   event. `status` is `"ok"` while the listener runs and `"failed"` once
   its retry budget is exhausted; `last_error` records the failure that
-  halted it until `EventStore.resume_listener/1` clears it.
+  halted it until the store's `resume_listener/1` clears it.
   """
   use Ecto.Schema
 

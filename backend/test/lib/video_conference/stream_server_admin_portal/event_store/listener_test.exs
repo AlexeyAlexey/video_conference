@@ -2,7 +2,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerTest do
   use ExUnit.Case, async: true
 
   alias VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
-  alias VideoConference.StreamServerAdminPortal.EventStore.Listener
+  alias VideoConference.EventStore.Listener
 
   defmodule DeclaredListener do
     use Listener,

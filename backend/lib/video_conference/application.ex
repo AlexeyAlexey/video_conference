@@ -13,6 +13,7 @@ defmodule VideoConference.Application do
       VideoConference.StreamServerAdminPortal.Repo,
       VideoConference.SignalingServerAdminPortal.Repo,
       VideoConference.StreamServerAdminPortal.EventStore.ListenersSupervisor,
+      VideoConference.SignalingServerAdminPortal.EventStore.ListenersSupervisor,
       {DNSCluster, query: Application.get_env(:video_conference, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: VideoConference.PubSub},
       # Start a worker by calling: VideoConference.Worker.start_link(arg)
@@ -27,6 +28,9 @@ defmodule VideoConference.Application do
 
     with {:ok, pid} <- Supervisor.start_link(children, opts) do
       VideoConference.StreamServerAdminPortal.EventStore.ListenersSupervisor.start_configured_listeners()
+
+      VideoConference.SignalingServerAdminPortal.EventStore.ListenersSupervisor.start_configured_listeners()
+
       {:ok, pid}
     end
   end
