@@ -69,9 +69,45 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServersLiveTest do
     assert has_element?(lv, "#edit-description-#{server.id}")
     assert has_element?(lv, "#edit-country-#{server.id}")
     assert has_element?(lv, "#edit-cert-hash-#{server.id}")
-    assert has_element?(lv, "#assign-stream-server-#{server.id}")
+    assert has_element?(lv, "#server-actions-menu-#{server.id}")
+
+    assert has_element?(
+             lv,
+             "#server-actions-menu-#{server.id} #assign-stream-server-#{server.id}",
+             "Assign applications"
+           )
+
+    assert has_element?(
+             lv,
+             "#server-actions-menu-#{server.id} #api-keys-stream-server-#{server.id}",
+             "API Keys"
+           )
+
     refute has_element?(lv, "#delete-stream-server-#{server.id}")
     refute has_element?(lv, "button", "Remove")
+  end
+
+  test "the assign menu item patches to that server's assign view", %{conn: conn} do
+    server = stream_server_fixture(%{"name" => "edge"})
+
+    {:ok, lv, _html} = live(conn, "/stream-server-admin/stream-servers")
+
+    lv |> element("#assign-stream-server-#{server.id}") |> render_click()
+
+    assert_patch(lv, "/stream-server-admin/stream-servers/#{server.id}/assign")
+    assert has_element?(lv, "#assign-card", "Assign applications to edge")
+  end
+
+  test "the api keys menu item navigates to that server's api keys page", %{conn: conn} do
+    server = stream_server_fixture()
+
+    {:ok, lv, _html} = live(conn, "/stream-server-admin/stream-servers")
+
+    api_keys_path =
+      "/stream-server-admin/stream-servers/api-keys?stream_server_id=#{server.id}"
+
+    assert {:error, {:live_redirect, %{to: ^api_keys_path}}} =
+             lv |> element("#api-keys-stream-server-#{server.id}") |> render_click()
   end
 
   test "shows each server's load as a read-only progress bar", %{conn: conn} do

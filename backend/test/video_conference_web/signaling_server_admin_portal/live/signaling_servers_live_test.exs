@@ -60,9 +60,45 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.SignalingServersLiveTest
     assert has_element?(lv, "#rename-server-#{server.id}")
     assert has_element?(lv, "#edit-description-#{server.id}")
     assert has_element?(lv, "#edit-country-#{server.id}")
-    assert has_element?(lv, "#assign-signaling-server-#{server.id}")
+    assert has_element?(lv, "#server-actions-menu-#{server.id}")
+
+    assert has_element?(
+             lv,
+             "#server-actions-menu-#{server.id} #assign-signaling-server-#{server.id}",
+             "Assign applications"
+           )
+
+    assert has_element?(
+             lv,
+             "#server-actions-menu-#{server.id} #api-keys-signaling-server-#{server.id}",
+             "API Keys"
+           )
+
     refute has_element?(lv, "#delete-signaling-server-#{server.id}")
     refute has_element?(lv, "button", "Remove")
+  end
+
+  test "the assign menu item patches to that server's assign view", %{conn: conn} do
+    server = signaling_server_fixture(%{"name" => "edge"})
+
+    {:ok, lv, _html} = live(conn, "/signaling-server-admin/signaling-servers")
+
+    lv |> element("#assign-signaling-server-#{server.id}") |> render_click()
+
+    assert_patch(lv, "/signaling-server-admin/signaling-servers/#{server.id}/assign")
+    assert has_element?(lv, "#assign-card", "Assign applications to edge")
+  end
+
+  test "the api keys menu item navigates to that server's api keys page", %{conn: conn} do
+    server = signaling_server_fixture()
+
+    {:ok, lv, _html} = live(conn, "/signaling-server-admin/signaling-servers")
+
+    api_keys_path =
+      "/signaling-server-admin/signaling-servers/api-keys?signaling_server_id=#{server.id}"
+
+    assert {:error, {:live_redirect, %{to: ^api_keys_path}}} =
+             lv |> element("#api-keys-signaling-server-#{server.id}") |> render_click()
   end
 
   test "shows each server's load as a read-only progress bar", %{conn: conn} do
