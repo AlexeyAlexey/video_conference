@@ -46,6 +46,14 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.AdminComponents do
           </.link>
         </li>
         <li>
+          <.link
+            id="sidebar-signaling-servers-link"
+            navigate="/signaling-server-admin/signaling-servers"
+          >
+            <.icon name="hero-server-stack" class="size-4" /> Signaling servers
+          </.link>
+        </li>
+        <li>
           <.link id="sidebar-applications-link" navigate="/signaling-server-admin/applications">
             <.icon name="hero-squares-2x2" class="size-4" /> Applications
           </.link>

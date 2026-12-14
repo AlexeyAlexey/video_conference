@@ -7,7 +7,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServersLiveTest do
   alias VideoConference.StreamServerAdminPortal.Applications.Application
   alias VideoConference.StreamServerAdminPortal.Repo, as: PortalRepo
   alias VideoConference.StreamServerAdminPortal.StreamServers
-  alias VideoConference.StreamServers.Countries
+  alias VideoConference.Countries
 
   setup %{conn: conn} do
     admin = admin_fixture()

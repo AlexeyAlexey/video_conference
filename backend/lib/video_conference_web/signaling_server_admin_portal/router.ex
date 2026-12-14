@@ -36,12 +36,21 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
       live "/settings", SettingsLive, :edit
       live "/applications", ApplicationsLive, :index
       live "/applications/new", ApplicationsLive, :new
+      live "/signaling-servers", SignalingServersLive, :index
+      live "/signaling-servers/new", SignalingServersLive, :new
+      live "/signaling-servers/:id/assign", SignalingServersLive, :assign
 
       # Mirror routes for LiveView URL resolution only, see the note below.
       live "/signaling-server-admin", DashboardLive, :index
       live "/signaling-server-admin/settings", SettingsLive, :edit
       live "/signaling-server-admin/applications", ApplicationsLive, :index
       live "/signaling-server-admin/applications/new", ApplicationsLive, :new
+      live "/signaling-server-admin/signaling-servers", SignalingServersLive, :index
+      live "/signaling-server-admin/signaling-servers/new", SignalingServersLive, :new
+
+      live "/signaling-server-admin/signaling-servers/:id/assign",
+           SignalingServersLive,
+           :assign
     end
   end
 

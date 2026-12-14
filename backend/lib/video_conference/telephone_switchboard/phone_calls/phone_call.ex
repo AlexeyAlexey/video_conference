@@ -2,7 +2,7 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCalls.PhoneCall do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias VideoConference.StreamServers.Countries
+  alias VideoConference.Countries
 
   schema "phone_calls" do
     field :called_at, SqliteUnixMilliTimestampEctoType

@@ -4,7 +4,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.StreamServersLive do
   alias VideoConference.StreamServerAdminPortal.Applications
   alias VideoConference.StreamServerAdminPortal.StreamServers
   alias VideoConference.StreamServerAdminPortal.StreamServers.StreamServer
-  alias VideoConference.StreamServers.Countries
+  alias VideoConference.Countries
   alias VideoConferenceWeb.DropdownComponent
 
   def mount(_params, _session, socket) do

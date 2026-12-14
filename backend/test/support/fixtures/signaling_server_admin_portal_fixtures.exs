@@ -8,6 +8,8 @@ defmodule VideoConference.SignalingServerAdminPortalFixtures do
   alias VideoConference.SignalingServerAdminPortal.Accounts.{Admin, Scope}
   alias VideoConference.SignalingServerAdminPortal.Applications
   alias VideoConference.SignalingServerAdminPortal.Applications.Application
+  alias VideoConference.SignalingServerAdminPortal.SignalingServers
+  alias VideoConference.SignalingServerAdminPortal.SignalingServers.SignalingServer
 
   def unique_admin_email, do: "admin#{System.unique_integer([:positive])}@example.com"
   def valid_admin_password, do: "hello world!"
@@ -45,5 +47,19 @@ defmodule VideoConference.SignalingServerAdminPortalFixtures do
       |> Applications.create_application()
 
     application
+  end
+
+  def unique_signaling_server_name,
+    do: "signaling-server-#{System.unique_integer([:positive])}"
+
+  def signaling_server_fixture(attrs \\ %{}) do
+    name = unique_signaling_server_name()
+
+    {:ok, %SignalingServer{} = signaling_server} =
+      attrs
+      |> Enum.into(%{"name" => name, "host" => "#{name}.example.test"})
+      |> SignalingServers.create_signaling_server()
+
+    signaling_server
   end
 end

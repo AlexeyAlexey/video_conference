@@ -6,7 +6,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApplicationsLive do
   alias VideoConferenceWeb.DropdownComponent
   alias VideoConferenceWeb.SignalingServerAdminPortal.ApplicationHelpers
 
-  @per_page 2
+  @per_page 20
 
   def mount(_params, _session, socket) do
     {:ok,

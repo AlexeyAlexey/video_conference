@@ -13,7 +13,7 @@ defmodule VideoConference.StreamServerAdminPortal.StreamServers.StreamServer do
   alias VideoConference.StreamServerAdminPortal.Applications.Application
   alias VideoConference.StreamServerAdminPortal.Repo
   alias VideoConference.StreamServerAdminPortal.StreamServers.ApplicationStreamServer
-  alias VideoConference.StreamServers.Countries
+  alias VideoConference.Countries
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id

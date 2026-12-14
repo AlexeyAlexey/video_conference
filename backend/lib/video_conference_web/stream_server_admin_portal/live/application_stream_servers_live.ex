@@ -4,7 +4,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.ApplicationStreamServersLiv
   alias VideoConference.StreamServerAdminPortal.Applications
   alias VideoConference.StreamServerAdminPortal.Applications.Application
   alias VideoConference.StreamServerAdminPortal.StreamServers
-  alias VideoConference.StreamServers.Countries
+  alias VideoConference.Countries
   alias VideoConferenceWeb.DropdownComponent
 
   @per_page 20

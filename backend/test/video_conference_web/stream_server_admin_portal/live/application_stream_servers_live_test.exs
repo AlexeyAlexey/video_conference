@@ -5,7 +5,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.ApplicationStreamServersLiv
   import VideoConference.StreamServerAdminPortalFixtures
 
   alias VideoConference.StreamServerAdminPortal.StreamServers
-  alias VideoConference.StreamServers.Countries
+  alias VideoConference.Countries
 
   setup %{conn: conn} do
     admin = admin_fixture()

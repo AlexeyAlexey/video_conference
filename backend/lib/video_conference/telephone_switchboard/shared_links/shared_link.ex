@@ -3,7 +3,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink do
   import Ecto.Changeset
 
   alias VideoConference.Accounts.Phone
-  alias VideoConference.StreamServers.Countries
+  alias VideoConference.Countries
 
   schema "shared_links" do
     field :name, :string

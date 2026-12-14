@@ -1,11 +1,12 @@
-defmodule VideoConference.StreamServers.Countries do
+defmodule VideoConference.Countries do
   @moduledoc """
-  The fixed set of countries supported as a stream server location.
+  The fixed set of countries supported as a server location.
 
-  Maps ISO 3166-1 alpha-2 codes (stored on `StreamServer.country`) to
-  display names, and derives flag emoji from the code itself — a flag is
-  just the two regional indicator symbols matching the code's letters,
-  so no flag assets or mapping table are needed.
+  Maps ISO 3166-1 alpha-2 codes (stored on `StreamServer.country`,
+  `SignalingServer.country`, `SharedLink.country`, `PhoneCall.country`)
+  to display names, and derives flag emoji from the code itself — a
+  flag is just the two regional indicator symbols matching the code's
+  letters, so no flag assets or mapping table are needed.
   """
 
   @names %{
