@@ -6,7 +6,8 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.AdminComponents do
 
   @doc """
   Renders the signaling server admin portal sidebar with the portal
-  navigation: a link to the dashboard, a link to the applications page,
+  navigation: a link to the dashboard, a "Signaling servers" item with
+  its "API keys" sub-item, a link to the applications page,
   the signed-in admin's email, a link to the settings page with its
   "Change password" sub-item, and a log out button. Rendered only when
   an admin is authenticated.
@@ -52,6 +53,16 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.AdminComponents do
           >
             <.icon name="hero-server-stack" class="size-4" /> Signaling servers
           </.link>
+          <ul>
+            <li>
+              <.link
+                id="sidebar-signaling-server-api-keys-link"
+                navigate="/signaling-server-admin/signaling-servers/api-keys"
+              >
+                API keys
+              </.link>
+            </li>
+          </ul>
         </li>
         <li>
           <.link id="sidebar-applications-link" navigate="/signaling-server-admin/applications">

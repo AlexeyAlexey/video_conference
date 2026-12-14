@@ -9,6 +9,7 @@ defmodule VideoConference.SignalingServerAdminPortalFixtures do
   alias VideoConference.SignalingServerAdminPortal.Applications
   alias VideoConference.SignalingServerAdminPortal.Applications.Application
   alias VideoConference.SignalingServerAdminPortal.SignalingServers
+  alias VideoConference.SignalingServerAdminPortal.SignalingServers.ApiKey
   alias VideoConference.SignalingServerAdminPortal.SignalingServers.SignalingServer
 
   def unique_admin_email, do: "admin#{System.unique_integer([:positive])}@example.com"
@@ -61,5 +62,31 @@ defmodule VideoConference.SignalingServerAdminPortalFixtures do
       |> SignalingServers.create_signaling_server()
 
     signaling_server
+  end
+
+  def unique_signaling_server_api_key_name,
+    do: "signaling-server-api-key-#{System.unique_integer([:positive])}"
+
+  def signaling_server_api_key_fixture(%SignalingServer{} = signaling_server, attrs \\ %{}) do
+    {:ok, %ApiKey{} = api_key} =
+      attrs
+      |> Enum.into(%{"name" => unique_signaling_server_api_key_name()})
+      |> Map.put("signaling_server_id", signaling_server.id)
+      |> SignalingServers.create_signaling_server_api_key()
+
+    api_key
+  end
+
+  @doc """
+  Returns `{api_key, plaintext_secret}` — the secret is only available
+  at creation time, so callers that authenticate with it need this
+  pair.
+  """
+  def signaling_server_api_key_with_secret_fixture(
+        %SignalingServer{} = signaling_server,
+        attrs \\ %{}
+      ) do
+    api_key = signaling_server_api_key_fixture(signaling_server, attrs)
+    {api_key, api_key.plaintext_key}
   end
 end

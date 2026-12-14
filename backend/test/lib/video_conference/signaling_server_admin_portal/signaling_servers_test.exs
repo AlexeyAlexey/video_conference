@@ -3,11 +3,13 @@ defmodule VideoConference.SignalingServerAdminPortal.SignalingServersTest do
 
   import VideoConference.SignalingServerAdminPortalFixtures
 
+  alias VideoConference.SignalingServerAdminPortal.ApiKeySecret
   alias VideoConference.SignalingServerAdminPortal.EventStore
   alias VideoConference.SignalingServerAdminPortal.Repo, as: PortalRepo
   alias VideoConference.SignalingServerAdminPortal.SignalingServers
 
   alias VideoConference.SignalingServerAdminPortal.SignalingServers.{
+    ApiKey,
     SignalingServer,
     SignalingServerAdded,
     SignalingServerAssignedToApplication,
@@ -766,6 +768,229 @@ defmodule VideoConference.SignalingServerAdminPortal.SignalingServersTest do
                  application_id: application_id,
                  lock_version: 4
                }
+    end
+  end
+
+  describe "list_signaling_server_api_keys/1" do
+    test "returns the server's keys ordered by name" do
+      signaling_server = signaling_server_fixture()
+      b_key = signaling_server_api_key_fixture(signaling_server, %{"name" => "b-key"})
+      a_key = signaling_server_api_key_fixture(signaling_server, %{"name" => "a-key"})
+      _other = signaling_server_api_key_fixture(signaling_server_fixture())
+
+      keys = SignalingServers.list_signaling_server_api_keys(signaling_server.id)
+
+      assert Enum.map(keys, & &1.id) == [a_key.id, b_key.id]
+    end
+  end
+
+  describe "get_signaling_server_api_key!/1" do
+    test "returns the key and raises when missing" do
+      key = signaling_server_api_key_fixture(signaling_server_fixture())
+
+      assert SignalingServers.get_signaling_server_api_key!(key.id).id == key.id
+
+      assert_raise Ecto.NoResultsError, fn ->
+        SignalingServers.get_signaling_server_api_key!(Ecto.UUID.generate())
+      end
+    end
+  end
+
+  describe "get_signaling_server_api_key_by_prefix/1" do
+    test "returns the key carrying the prefix" do
+      key = signaling_server_api_key_fixture(signaling_server_fixture())
+
+      assert {:ok, %ApiKey{} = found} =
+               SignalingServers.get_signaling_server_api_key_by_prefix(key.prefix)
+
+      assert found.id == key.id
+    end
+
+    test "returns {:error, :not_found} when no key carries the prefix" do
+      assert SignalingServers.get_signaling_server_api_key_by_prefix(
+               "sigak_" <> Ecto.UUID.generate()
+             ) ==
+               {:error, :not_found}
+    end
+
+    test "returns a disabled key" do
+      key = signaling_server_api_key_fixture(signaling_server_fixture())
+      {:ok, key} = SignalingServers.disable_signaling_server_api_key(key.id)
+
+      assert {:ok, %ApiKey{enabled: false}} =
+               SignalingServers.get_signaling_server_api_key_by_prefix(key.prefix)
+    end
+  end
+
+  describe "create_signaling_server_api_key/1" do
+    test "creates a key with defaults and returns the plaintext secret once" do
+      signaling_server = signaling_server_fixture()
+
+      {:ok, %ApiKey{} = api_key} =
+        SignalingServers.create_signaling_server_api_key(%{
+          "name" => "node-agent",
+          "signaling_server_id" => signaling_server.id
+        })
+
+      assert {:ok, _} = Ecto.UUID.cast(api_key.id)
+      assert api_key.name == "node-agent"
+      assert api_key.signaling_server_id == signaling_server.id
+      assert api_key.enabled == true
+      assert api_key.lock_version == 1
+      assert api_key.prefix =~ ~r/^sigak_[0-9a-f-]{36}$/
+      assert api_key.plaintext_key =~ ~r/^sigak_/
+      assert String.starts_with?(api_key.plaintext_key, api_key.prefix <> "_")
+      assert api_key.hashed_api_key != api_key.plaintext_key
+
+      loaded = SignalingServers.get_signaling_server_api_key!(api_key.id)
+      assert loaded.plaintext_key == nil
+      assert loaded.hashed_api_key == api_key.hashed_api_key
+    end
+
+    test "persists only the bcrypt hash of the secret" do
+      signaling_server = signaling_server_fixture()
+
+      {:ok, api_key} =
+        SignalingServers.create_signaling_server_api_key(%{
+          "name" => "n",
+          "signaling_server_id" => signaling_server.id
+        })
+
+      assert ApiKeySecret.verify(api_key.plaintext_key, api_key.hashed_api_key)
+    end
+
+    test "requires a name and a signaling_server_id" do
+      {:error, changeset} = SignalingServers.create_signaling_server_api_key(%{})
+
+      assert %{name: ["can't be blank"], signaling_server_id: ["can't be blank"]} =
+               errors_on(changeset)
+    end
+
+    test "rejects a missing signaling server" do
+      assert_raise Ecto.ConstraintError, fn ->
+        SignalingServers.create_signaling_server_api_key(%{
+          "name" => "n",
+          "signaling_server_id" => Ecto.UUID.generate()
+        })
+      end
+    end
+
+    test "allows two keys on the same server to share a name" do
+      signaling_server = signaling_server_fixture()
+      first = signaling_server_api_key_fixture(signaling_server, %{"name" => "node-agent"})
+
+      {:ok, %ApiKey{} = second} =
+        SignalingServers.create_signaling_server_api_key(%{
+          "name" => "node-agent",
+          "signaling_server_id" => signaling_server.id
+        })
+
+      assert second.name == first.name
+      assert second.id != first.id
+    end
+
+    test "enforces the prefix unique constraint" do
+      signaling_server = signaling_server_fixture()
+      existing = signaling_server_api_key_fixture(signaling_server)
+
+      {:error, changeset} =
+        %ApiKey{}
+        |> ApiKey.changeset(%{
+          "name" => "other",
+          "signaling_server_id" => signaling_server.id
+        })
+        |> Ecto.Changeset.put_change(:prefix, existing.prefix)
+        |> Ecto.Changeset.put_change(:hashed_api_key, "another-hash")
+        |> PortalRepo.insert()
+
+      assert %{prefix: ["has already been taken"]} = errors_on(changeset)
+    end
+
+    test "enforces the hashed secret unique constraint per server" do
+      signaling_server = signaling_server_fixture()
+      existing = signaling_server_api_key_fixture(signaling_server)
+
+      {:error, changeset} =
+        %ApiKey{}
+        |> ApiKey.changeset(%{
+          "name" => "other",
+          "signaling_server_id" => signaling_server.id
+        })
+        |> Ecto.Changeset.put_change(:prefix, "sigak_" <> Ecto.UUID.generate())
+        |> Ecto.Changeset.put_change(:hashed_api_key, existing.hashed_api_key)
+        |> PortalRepo.insert()
+
+      assert %{hashed_api_key: ["has already been taken"]} = errors_on(changeset)
+    end
+  end
+
+  describe "signaling server api key field updates" do
+    test "rename, description edit, and enable/disable bump lock_version" do
+      key = signaling_server_api_key_fixture(signaling_server_fixture())
+      assert key.lock_version == 1
+
+      {:ok, key} = SignalingServers.rename_signaling_server_api_key(key.id, "renamed")
+      assert key.name == "renamed"
+      assert key.lock_version == 2
+
+      {:ok, key} =
+        SignalingServers.edit_signaling_server_api_key_description(key.id, "new desc")
+
+      assert key.description == "new desc"
+      assert key.lock_version == 3
+
+      {:ok, key} = SignalingServers.disable_signaling_server_api_key(key.id)
+      assert key.enabled == false
+      assert key.lock_version == 4
+
+      {:ok, key} = SignalingServers.enable_signaling_server_api_key(key.id)
+      assert key.enabled == true
+      assert key.lock_version == 5
+
+      assert SignalingServers.get_signaling_server_api_key!(key.id).lock_version == 5
+    end
+
+    test "rename requires a name" do
+      key = signaling_server_api_key_fixture(signaling_server_fixture())
+
+      {:error, changeset} = SignalingServers.rename_signaling_server_api_key(key.id, "")
+
+      assert %{name: ["can't be blank"]} = errors_on(changeset)
+    end
+
+    test "a stale update returns an error changeset instead of raising" do
+      key = signaling_server_api_key_fixture(signaling_server_fixture())
+      stale = SignalingServers.get_signaling_server_api_key!(key.id)
+
+      {:ok, _} = SignalingServers.rename_signaling_server_api_key(key.id, "renamed")
+
+      assert {:error, changeset} =
+               stale
+               |> ApiKey.name_changeset(%{"name" => "stale name"})
+               |> PortalRepo.update(stale_error_field: :lock_version)
+
+      assert %{lock_version: ["is stale"]} = errors_on(changeset)
+      assert SignalingServers.get_signaling_server_api_key!(key.id).name == "renamed"
+    end
+
+    test "no update path can change the hashed secret" do
+      key = signaling_server_api_key_fixture(signaling_server_fixture())
+      attrs = %{"hashed_api_key" => "forged"}
+
+      for changeset <- [
+            ApiKey.name_changeset(key, Map.put(attrs, "name", "x")),
+            ApiKey.description_changeset(key, attrs),
+            ApiKey.enabled_changeset(key, Map.put(attrs, "enabled", false))
+          ] do
+        refute Map.has_key?(changeset.changes, :hashed_api_key)
+      end
+    end
+  end
+
+  describe "change_signaling_server_api_key/2" do
+    test "returns a changeset" do
+      key = signaling_server_api_key_fixture(signaling_server_fixture())
+      assert %Ecto.Changeset{} = SignalingServers.change_signaling_server_api_key(key)
     end
   end
 

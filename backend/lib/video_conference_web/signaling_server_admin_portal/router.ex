@@ -13,6 +13,10 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
     plug :fetch_current_scope_for_admin
   end
 
+  pipeline :api do
+    plug :accepts, ["json"]
+  end
+
   scope "/", VideoConferenceWeb.SignalingServerAdminPortal do
     pipe_through [:browser, :redirect_if_admin_is_authenticated]
 
@@ -39,6 +43,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
       live "/signaling-servers", SignalingServersLive, :index
       live "/signaling-servers/new", SignalingServersLive, :new
       live "/signaling-servers/:id/assign", SignalingServersLive, :assign
+      live "/signaling-servers/api-keys", SignalingServerApiKeysLive, :index
 
       # Mirror routes for LiveView URL resolution only, see the note below.
       live "/signaling-server-admin", DashboardLive, :index
@@ -51,6 +56,10 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
       live "/signaling-server-admin/signaling-servers/:id/assign",
            SignalingServersLive,
            :assign
+
+      live "/signaling-server-admin/signaling-servers/api-keys",
+           SignalingServerApiKeysLive,
+           :index
     end
   end
 
