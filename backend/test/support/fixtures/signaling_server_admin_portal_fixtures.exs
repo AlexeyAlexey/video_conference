@@ -6,6 +6,8 @@ defmodule VideoConference.SignalingServerAdminPortalFixtures do
 
   alias VideoConference.SignalingServerAdminPortal.Accounts
   alias VideoConference.SignalingServerAdminPortal.Accounts.{Admin, Scope}
+  alias VideoConference.SignalingServerAdminPortal.Applications
+  alias VideoConference.SignalingServerAdminPortal.Applications.Application
 
   def unique_admin_email, do: "admin#{System.unique_integer([:positive])}@example.com"
   def valid_admin_password, do: "hello world!"
@@ -29,5 +31,19 @@ defmodule VideoConference.SignalingServerAdminPortalFixtures do
 
   def admin_scope_fixture(admin) do
     Scope.for(admin)
+  end
+
+  def unique_application_name, do: "application-#{System.unique_integer([:positive])}"
+
+  def application_fixture(attrs \\ %{}) do
+    {:ok, %Application{} = application} =
+      attrs
+      |> Enum.into(%{
+        "name" => unique_application_name(),
+        "channel_name" => "shared_link_conference"
+      })
+      |> Applications.create_application()
+
+    application
   end
 end
