@@ -44,6 +44,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
       live "/signaling-servers/new", SignalingServersLive, :new
       live "/signaling-servers/:id/assign", SignalingServersLive, :assign
       live "/signaling-servers/api-keys", SignalingServerApiKeysLive, :index
+      live "/signing-keys", SigningKeysLive, :index
 
       # Mirror routes for LiveView URL resolution only, see the note below.
       live "/signaling-server-admin", DashboardLive, :index
@@ -60,6 +61,8 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
       live "/signaling-server-admin/signaling-servers/api-keys",
            SignalingServerApiKeysLive,
            :index
+
+      live "/signaling-server-admin/signing-keys", SigningKeysLive, :index
     end
   end
 

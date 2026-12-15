@@ -124,6 +124,14 @@ if config_env() == :prod do
         You can generate one by calling: mix phx.gen.secret
         """)
 
+  config :video_conference, :signaling_server_keys,
+    encryption_secret:
+      System.get_env("SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY") ||
+        raise("""
+        environment variable SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY is missing.
+        You can generate one by calling: mix phx.gen.secret
+        """)
+
   # ## SSL Support
   #
   # To get SSL working, you will need to add the `https` key
@@ -177,5 +185,8 @@ end
 
 if config_env() == :dev do
   config :video_conference, :stream_server_keys,
+    encryption_secret: System.get_env("SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY")
+
+  config :video_conference, :signaling_server_keys,
     encryption_secret: System.get_env("SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY")
 end
