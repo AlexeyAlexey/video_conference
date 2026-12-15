@@ -3,6 +3,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuthTest do
 
   import VideoConference.SignalingServerAdminPortalFixtures
 
+  alias VideoConference.SignalingServerAdminPortal.Applications
   alias VideoConference.SignalingServerAdminPortal.SignalingServers
   alias VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuth
 
@@ -19,6 +20,56 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuthTest do
       refute conn.halted
       assert {:signaling_server, assigned} = conn.assigns.api_credential
       assert assigned.id == key.id
+    end
+
+    test "assigns {:application, key} for a valid saak_ secret", %{conn: conn} do
+      {key, secret} = application_api_key_with_secret_fixture(application_fixture())
+
+      conn =
+        conn
+        |> put_req_header("x-api-key", secret)
+        |> ApiKeyAuth.call([])
+
+      refute conn.halted
+      assert {:application, assigned} = conn.assigns.api_credential
+      assert assigned.id == key.id
+    end
+
+    test "rejects a wrong secret for a known saak_ prefix", %{conn: conn} do
+      {key, _secret} = application_api_key_with_secret_fixture(application_fixture())
+
+      conn =
+        conn
+        |> put_req_header("x-api-key", key.prefix <> "_wrongsecret")
+        |> ApiKeyAuth.call([])
+
+      assert conn.halted
+      assert conn.status == 401
+    end
+
+    test "rejects a valid saak_ secret for a disabled credential", %{conn: conn} do
+      {key, secret} = application_api_key_with_secret_fixture(application_fixture())
+
+      {:ok, _key} = Applications.disable_api_key(key.id)
+
+      conn =
+        conn
+        |> put_req_header("x-api-key", secret)
+        |> ApiKeyAuth.call([])
+
+      assert conn.halted
+      assert conn.status == 401
+      assert conn.assigns[:api_credential] == nil
+    end
+
+    test "rejects a saak_ secret whose prefix matches no stored credential", %{conn: conn} do
+      conn =
+        conn
+        |> put_req_header("x-api-key", "saak_#{Ecto.UUID.generate()}_random")
+        |> ApiKeyAuth.call([])
+
+      assert conn.halted
+      assert conn.status == 401
     end
 
     test "rejects a request without an X-API-Key header", %{conn: conn} do

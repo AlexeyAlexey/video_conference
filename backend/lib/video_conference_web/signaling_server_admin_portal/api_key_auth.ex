@@ -6,12 +6,13 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuth do
   The presented secret has the form
   `env_prefix <> "_" <> prefix_id <> "_" <> random`. The `env_prefix`
   selects the credential table (`"sigak"` for signaling server API
-  keys), the credential is looked up by its stored
-  `env_prefix <> "_" <> prefix_id` `prefix`, the secret is verified
-  against the stored bcrypt hash, and the credential must be enabled.
-  On success the credential is assigned as `conn.assigns.api_credential`
-  in the shape `{:signaling_server, key}`; every failure halts the
-  connection with a 401 JSON response.
+  keys, `"saak"` for application API keys), the credential is looked up
+  by its stored `env_prefix <> "_" <> prefix_id` `prefix`, the secret is
+  verified against the stored bcrypt hash, and the credential must be
+  enabled. On success the credential is assigned as
+  `conn.assigns.api_credential` in the shape `{:signaling_server, key}`
+  or `{:application, key}`; every failure halts the connection with a
+  401 JSON response.
   """
 
   @behaviour Plug
@@ -19,6 +20,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuth do
   import Plug.Conn
 
   alias VideoConference.SignalingServerAdminPortal.ApiKeySecret
+  alias VideoConference.SignalingServerAdminPortal.Applications
   alias VideoConference.SignalingServerAdminPortal.SignalingServers
 
   @impl true
@@ -60,6 +62,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuth do
     lookup =
       case env_prefix do
         "sigak" -> fn -> SignalingServers.get_signaling_server_api_key_by_prefix(prefix) end
+        "saak" -> fn -> Applications.get_api_key_by_prefix(prefix) end
         _other -> fn -> {:error, :not_found} end
       end
 
@@ -77,6 +80,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuth do
   end
 
   defp credential_assign("sigak", key), do: {:signaling_server, key}
+  defp credential_assign("saak", key), do: {:application, key}
 
   defp unauthorized(conn) do
     conn

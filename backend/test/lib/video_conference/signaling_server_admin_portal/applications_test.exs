@@ -1,9 +1,11 @@
 defmodule VideoConference.SignalingServerAdminPortal.ApplicationsTest do
   use VideoConference.DataCase, async: false
 
+  alias VideoConference.SignalingServerAdminPortal.ApiKeySecret
   alias VideoConference.SignalingServerAdminPortal.Applications
 
   alias VideoConference.SignalingServerAdminPortal.Applications.{
+    ApiKey,
     Application,
     ApplicationDescriptionUpdated,
     ApplicationAdded,
@@ -37,6 +39,19 @@ defmodule VideoConference.SignalingServerAdminPortal.ApplicationsTest do
       assert names.(page: 3, per_page: 2) == ["e"]
       assert names.(page: 4, per_page: 2) == []
       assert names.([]) == ["a", "b", "c", "d", "e"]
+    end
+
+    test "filters by :search name text" do
+      zucchini = application_fixture(%{"name" => "zucchini"})
+      _apple = application_fixture(%{"name" => "apple"})
+
+      assert Enum.map(Applications.list_applications(search: "zucch"), & &1.id) ==
+               [zucchini.id]
+
+      all = Applications.list_applications(search: "")
+
+      assert Enum.map(all, & &1.id) ==
+               Enum.map(Applications.list_applications(), & &1.id)
     end
 
     test "count_applications/1 returns the number of applications" do
@@ -332,6 +347,214 @@ defmodule VideoConference.SignalingServerAdminPortal.ApplicationsTest do
       application = application_fixture()
 
       assert %Ecto.Changeset{} = Applications.change_application(application)
+    end
+  end
+
+  describe "list_api_keys/1" do
+    test "returns the application's keys ordered by name" do
+      application = application_fixture()
+      b_key = application_api_key_fixture(application, %{"name" => "b-key"})
+      a_key = application_api_key_fixture(application, %{"name" => "a-key"})
+      _other = application_api_key_fixture(application_fixture())
+
+      keys = Applications.list_api_keys(application.id)
+
+      assert Enum.map(keys, & &1.id) == [a_key.id, b_key.id]
+    end
+  end
+
+  describe "get_api_key!/1" do
+    test "returns the key and raises when missing" do
+      key = application_api_key_fixture(application_fixture())
+
+      assert Applications.get_api_key!(key.id).id == key.id
+
+      assert_raise Ecto.NoResultsError, fn ->
+        Applications.get_api_key!(Ecto.UUID.generate())
+      end
+    end
+  end
+
+  describe "get_api_key_by_prefix/1" do
+    test "returns the key carrying the prefix" do
+      key = application_api_key_fixture(application_fixture())
+
+      assert {:ok, %ApiKey{} = found} = Applications.get_api_key_by_prefix(key.prefix)
+      assert found.id == key.id
+    end
+
+    test "returns {:error, :not_found} when no key carries the prefix" do
+      assert Applications.get_api_key_by_prefix("saak_" <> Ecto.UUID.generate()) ==
+               {:error, :not_found}
+    end
+
+    test "returns a disabled key" do
+      key = application_api_key_fixture(application_fixture())
+      {:ok, key} = Applications.disable_api_key(key.id)
+
+      assert {:ok, %ApiKey{enabled: false}} =
+               Applications.get_api_key_by_prefix(key.prefix)
+    end
+  end
+
+  describe "create_api_key/1" do
+    test "creates a key with defaults and returns the plaintext secret once" do
+      application = application_fixture()
+
+      {:ok, %ApiKey{} = api_key} =
+        Applications.create_api_key(%{
+          "name" => "customer-backend",
+          "application_id" => application.id
+        })
+
+      assert {:ok, _} = Ecto.UUID.cast(api_key.id)
+      assert api_key.name == "customer-backend"
+      assert api_key.application_id == application.id
+      assert api_key.enabled == true
+      assert api_key.lock_version == 1
+      assert api_key.prefix =~ ~r/^saak_[0-9a-f-]{36}$/
+      assert api_key.plaintext_key =~ ~r/^saak_/
+      assert String.starts_with?(api_key.plaintext_key, api_key.prefix <> "_")
+      assert api_key.hashed_api_key != api_key.plaintext_key
+
+      loaded = Applications.get_api_key!(api_key.id)
+      assert loaded.plaintext_key == nil
+      assert loaded.hashed_api_key == api_key.hashed_api_key
+    end
+
+    test "persists only the bcrypt hash of the secret" do
+      application = application_fixture()
+
+      {:ok, api_key} =
+        Applications.create_api_key(%{"name" => "n", "application_id" => application.id})
+
+      assert ApiKeySecret.verify(api_key.plaintext_key, api_key.hashed_api_key)
+    end
+
+    test "requires a name and an application_id" do
+      {:error, changeset} = Applications.create_api_key(%{})
+
+      assert %{name: ["can't be blank"], application_id: ["can't be blank"]} =
+               errors_on(changeset)
+    end
+
+    test "rejects a missing application" do
+      assert_raise Ecto.ConstraintError, fn ->
+        Applications.create_api_key(%{
+          "name" => "n",
+          "application_id" => Ecto.UUID.generate()
+        })
+      end
+    end
+
+    test "allows two keys on the same application to share a name" do
+      application = application_fixture()
+      first = application_api_key_fixture(application, %{"name" => "customer-backend"})
+
+      {:ok, %ApiKey{} = second} =
+        Applications.create_api_key(%{
+          "name" => "customer-backend",
+          "application_id" => application.id
+        })
+
+      assert second.name == first.name
+      assert second.id != first.id
+    end
+
+    test "enforces the prefix unique constraint" do
+      application = application_fixture()
+      existing = application_api_key_fixture(application)
+
+      {:error, changeset} =
+        %ApiKey{}
+        |> ApiKey.changeset(%{"name" => "other", "application_id" => application.id})
+        |> Ecto.Changeset.put_change(:prefix, existing.prefix)
+        |> Ecto.Changeset.put_change(:hashed_api_key, "another-hash")
+        |> PortalRepo.insert()
+
+      assert %{prefix: ["has already been taken"]} = errors_on(changeset)
+    end
+
+    test "enforces the hashed secret unique constraint per application" do
+      application = application_fixture()
+      existing = application_api_key_fixture(application)
+
+      {:error, changeset} =
+        %ApiKey{}
+        |> ApiKey.changeset(%{"name" => "other", "application_id" => application.id})
+        |> Ecto.Changeset.put_change(:prefix, "saak_" <> Ecto.UUID.generate())
+        |> Ecto.Changeset.put_change(:hashed_api_key, existing.hashed_api_key)
+        |> PortalRepo.insert()
+
+      assert %{hashed_api_key: ["has already been taken"]} = errors_on(changeset)
+    end
+  end
+
+  describe "application api key field updates" do
+    test "rename, description edit, and enable/disable bump lock_version" do
+      key = application_api_key_fixture(application_fixture())
+      assert key.lock_version == 1
+
+      {:ok, key} = Applications.rename_api_key(key.id, "renamed")
+      assert key.name == "renamed"
+      assert key.lock_version == 2
+
+      {:ok, key} = Applications.edit_api_key_description(key.id, "new desc")
+      assert key.description == "new desc"
+      assert key.lock_version == 3
+
+      {:ok, key} = Applications.disable_api_key(key.id)
+      assert key.enabled == false
+      assert key.lock_version == 4
+
+      {:ok, key} = Applications.enable_api_key(key.id)
+      assert key.enabled == true
+      assert key.lock_version == 5
+
+      assert Applications.get_api_key!(key.id).lock_version == 5
+    end
+
+    test "rename requires a name" do
+      key = application_api_key_fixture(application_fixture())
+
+      {:error, changeset} = Applications.rename_api_key(key.id, "")
+
+      assert %{name: ["can't be blank"]} = errors_on(changeset)
+    end
+
+    test "a stale update returns an error changeset instead of raising" do
+      key = application_api_key_fixture(application_fixture())
+      stale = Applications.get_api_key!(key.id)
+
+      {:ok, _} = Applications.rename_api_key(key.id, "renamed")
+
+      assert {:error, changeset} =
+               stale
+               |> ApiKey.name_changeset(%{"name" => "stale name"})
+               |> PortalRepo.update(stale_error_field: :lock_version)
+
+      assert %{lock_version: ["is stale"]} = errors_on(changeset)
+      assert Applications.get_api_key!(key.id).name == "renamed"
+    end
+
+    test "no update path can change the hashed secret" do
+      key = application_api_key_fixture(application_fixture())
+      attrs = %{"hashed_api_key" => "forged"}
+
+      for changeset <- [
+            ApiKey.name_changeset(key, Map.put(attrs, "name", "x")),
+            ApiKey.description_changeset(key, attrs),
+            ApiKey.enabled_changeset(key, Map.put(attrs, "enabled", false))
+          ] do
+        refute Map.has_key?(changeset.changes, :hashed_api_key)
+      end
+    end
+  end
+
+  describe "change_api_key/2" do
+    test "returns a changeset" do
+      key = application_api_key_fixture(application_fixture())
+      assert %Ecto.Changeset{} = Applications.change_api_key(key)
     end
   end
 end

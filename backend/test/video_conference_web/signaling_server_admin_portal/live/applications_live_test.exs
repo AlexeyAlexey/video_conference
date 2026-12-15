@@ -56,6 +56,22 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApplicationsLiveTest do
     assert has_element?(lv, "#application-row-#{application.id}", application.id)
   end
 
+  test "each row has an actions menu with an API Keys item that navigates to that app's api keys page",
+       %{conn: conn} do
+    application = application_fixture()
+
+    {:ok, lv, _html} = live(conn, "/signaling-server-admin/applications")
+
+    assert has_element?(lv, "#application-actions-button-#{application.id}")
+    assert has_element?(lv, "#application-actions-menu-#{application.id}")
+
+    api_keys_path =
+      "/signaling-server-admin/applications/api-keys?application_id=#{application.id}"
+
+    assert {:error, {:live_redirect, %{to: ^api_keys_path}}} =
+             lv |> element("#api-keys-application-#{application.id}") |> render_click()
+  end
+
   test "sidebar links to applications", %{conn: conn} do
     {:ok, lv, _html} = live(conn, "/signaling-server-admin/applications")
 

@@ -40,6 +40,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
       live "/settings", SettingsLive, :edit
       live "/applications", ApplicationsLive, :index
       live "/applications/new", ApplicationsLive, :new
+      live "/applications/api-keys", ApiKeysLive, :index
       live "/signaling-servers", SignalingServersLive, :index
       live "/signaling-servers/new", SignalingServersLive, :new
       live "/signaling-servers/:id/assign", SignalingServersLive, :assign
@@ -51,6 +52,11 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
       live "/signaling-server-admin/settings", SettingsLive, :edit
       live "/signaling-server-admin/applications", ApplicationsLive, :index
       live "/signaling-server-admin/applications/new", ApplicationsLive, :new
+
+      live "/signaling-server-admin/applications/api-keys",
+           ApiKeysLive,
+           :index
+
       live "/signaling-server-admin/signaling-servers", SignalingServersLive, :index
       live "/signaling-server-admin/signaling-servers/new", SignalingServersLive, :new
 

@@ -323,6 +323,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApplicationsLive do
                 <th>Channel</th>
                 <th>Description</th>
                 <th>Enabled</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -419,6 +420,44 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApplicationsLive do
                     class="checkbox checkbox-sm"
                     title="Toggle enabled"
                   />
+                </td>
+                <td class="text-right whitespace-nowrap">
+                  <div id={"application-actions-#{application.id}"} class="inline-block">
+                    <button
+                      type="button"
+                      id={"application-actions-button-#{application.id}"}
+                      popovertarget={"application-actions-menu-#{application.id}"}
+                      style={"anchor-name:--application-actions-#{application.id}"}
+                      class="btn btn-ghost btn-xs btn-square"
+                      title="Application actions"
+                    >
+                      <.icon name="hero-ellipsis-vertical" class="size-4" />
+                    </button>
+                    <ul
+                      popover
+                      id={"application-actions-menu-#{application.id}"}
+                      style={
+                        "position-anchor:--application-actions-#{application.id}; position-try-fallbacks: flip-block"
+                      }
+                      class="dropdown dropdown-end menu w-28 rounded-box border border-base-300 bg-base-100 p-2 shadow"
+                    >
+                      <li>
+                        <button
+                          type="button"
+                          id={"api-keys-application-#{application.id}"}
+                          phx-click={
+                            JS.navigate(
+                              "/signaling-server-admin/applications/api-keys?application_id=#{application.id}"
+                            )
+                          }
+                          popovertarget={"application-actions-menu-#{application.id}"}
+                          popovertargetaction="hide"
+                        >
+                          API Keys
+                        </button>
+                      </li>
+                    </ul>
+                  </div>
                 </td>
               </tr>
             </tbody>

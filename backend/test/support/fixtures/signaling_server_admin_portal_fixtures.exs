@@ -79,6 +79,29 @@ defmodule VideoConference.SignalingServerAdminPortalFixtures do
     api_key
   end
 
+  def unique_application_api_key_name,
+    do: "application-api-key-#{System.unique_integer([:positive])}"
+
+  def application_api_key_fixture(%Application{} = application, attrs \\ %{}) do
+    {:ok, %Applications.ApiKey{} = api_key} =
+      attrs
+      |> Enum.into(%{"name" => unique_application_api_key_name()})
+      |> Map.put("application_id", application.id)
+      |> Applications.create_api_key()
+
+    api_key
+  end
+
+  @doc """
+  Returns `{api_key, plaintext_secret}` — the secret is only available
+  at creation time, so callers that authenticate with it need this
+  pair.
+  """
+  def application_api_key_with_secret_fixture(%Application{} = application, attrs \\ %{}) do
+    api_key = application_api_key_fixture(application, attrs)
+    {api_key, api_key.plaintext_key}
+  end
+
   def unique_signing_key_name, do: "signing-key-#{System.unique_integer([:positive])}"
 
   @doc """
