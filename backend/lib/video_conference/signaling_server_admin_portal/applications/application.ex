@@ -10,6 +10,7 @@ defmodule VideoConference.SignalingServerAdminPortal.Applications.Application do
   import Ecto.Changeset
 
   @channel_names ~w(shared_link_conference phone_call)
+  @shared_link_id_max_length 64
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
@@ -27,6 +28,12 @@ defmodule VideoConference.SignalingServerAdminPortal.Applications.Application do
   Returns the channel names an application's `channel_name` may take.
   """
   def channel_names, do: @channel_names
+
+  @doc """
+  Returns the maximum allowed length of a `shared_link_id` in
+  shared-link connection-credentials requests.
+  """
+  def shared_link_id_max_length, do: @shared_link_id_max_length
 
   @doc """
   An application changeset.

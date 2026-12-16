@@ -16,8 +16,20 @@ defmodule VideoConference.SignalingServerAdminPortal.ApplicationsTest do
 
   alias VideoConference.SignalingServerAdminPortal.EventStore
   alias VideoConference.SignalingServerAdminPortal.Repo, as: PortalRepo
+  alias VideoConference.SignalingServerAdminPortal.SignalingServers
 
   import VideoConference.SignalingServerAdminPortalFixtures
+
+  defp assign_signaling_server(server, application) do
+    {:ok, server} = SignalingServers.assign_application(server.id, application.id)
+    server
+  end
+
+  defp pool_ids(pools) do
+    Map.new(pools, fn {country, servers} ->
+      {country, Enum.map(servers, & &1.id)}
+    end)
+  end
 
   describe "list_applications/1" do
     test "returns applications ordered by name" do
@@ -388,12 +400,163 @@ defmodule VideoConference.SignalingServerAdminPortal.ApplicationsTest do
                {:error, :not_found}
     end
 
-    test "returns a disabled key" do
+    test "returns {:error, :not_found} for a disabled key" do
       key = application_api_key_fixture(application_fixture())
-      {:ok, key} = Applications.disable_api_key(key.id)
+      {:ok, _key} = Applications.disable_api_key(key.id)
 
-      assert {:ok, %ApiKey{enabled: false}} =
-               Applications.get_api_key_by_prefix(key.prefix)
+      assert Applications.get_api_key_by_prefix(key.prefix) == {:error, :not_found}
+    end
+  end
+
+  describe "get_api_key_by_prefix/2 with :application_enabled" do
+    test "returns the key when its application is enabled" do
+      key = application_api_key_fixture(application_fixture())
+
+      assert {:ok, %ApiKey{} = found} =
+               Applications.get_api_key_by_prefix(key.prefix, :application_enabled)
+
+      assert found.id == key.id
+    end
+
+    test "returns {:error, :not_found} when the key is disabled" do
+      key = application_api_key_fixture(application_fixture())
+      {:ok, _key} = Applications.disable_api_key(key.id)
+
+      assert Applications.get_api_key_by_prefix(key.prefix, :application_enabled) ==
+               {:error, :not_found}
+    end
+
+    test "returns {:error, :not_found} when the application is disabled" do
+      application = application_fixture()
+      key = application_api_key_fixture(application)
+      {:ok, _application} = Applications.disable_application(application.id)
+
+      assert Applications.get_api_key_by_prefix(key.prefix, :application_enabled) ==
+               {:error, :not_found}
+    end
+
+    test "returns {:error, :not_found} when no key carries the prefix" do
+      assert Applications.get_api_key_by_prefix(
+               "saak_" <> Ecto.UUID.generate(),
+               :application_enabled
+             ) == {:error, :not_found}
+    end
+  end
+
+  describe "authenticated_application/1" do
+    test "resolves an {:application, key} credential to the enabled application" do
+      application = application_fixture()
+      key = application_api_key_fixture(application)
+
+      assert {:ok, %Application{} = resolved} =
+               Applications.authenticated_application({:application, key})
+
+      assert resolved.id == application.id
+    end
+
+    test "returns {:error, :not_found} when the application is disabled" do
+      application = application_fixture()
+      key = application_api_key_fixture(application)
+      {:ok, _application} = Applications.disable_application(application.id)
+
+      assert Applications.authenticated_application({:application, key}) ==
+               {:error, :not_found}
+    end
+
+    test "returns {:error, :not_found} when the application is missing" do
+      application = application_fixture()
+      key = application_api_key_fixture(application)
+
+      assert Applications.authenticated_application(
+               {:application, %{key | application_id: Ecto.UUID.generate()}}
+             ) == {:error, :not_found}
+    end
+
+    test "returns {:error, :unauthorized} for other credential shapes" do
+      assert Applications.authenticated_application({:signaling_server, %{}}) ==
+               {:error, :unauthorized}
+
+      assert Applications.authenticated_application(nil) == {:error, :unauthorized}
+    end
+  end
+
+  describe "signaling_servers/1" do
+    test "groups assigned servers by country" do
+      application = application_fixture()
+
+      de =
+        signaling_server_fixture(%{"country" => "de"})
+        |> assign_signaling_server(application)
+
+      us =
+        signaling_server_fixture(%{"country" => "us"})
+        |> assign_signaling_server(application)
+
+      no_country = signaling_server_fixture() |> assign_signaling_server(application)
+
+      # A server assigned to a different application does not participate.
+      _other = signaling_server_fixture(%{"country" => "de"})
+
+      pools =
+        Applications.signaling_servers(
+          application_id: application.id,
+          country_codes: []
+        )
+
+      assert pool_ids(pools) == %{
+               "de" => [de.id],
+               "us" => [us.id],
+               nil => [no_country.id]
+             }
+    end
+
+    test "filters pools by country_codes" do
+      application = application_fixture()
+
+      de =
+        signaling_server_fixture(%{"country" => "de"})
+        |> assign_signaling_server(application)
+
+      _us =
+        signaling_server_fixture(%{"country" => "us"})
+        |> assign_signaling_server(application)
+
+      _no_country = signaling_server_fixture() |> assign_signaling_server(application)
+
+      pools =
+        Applications.signaling_servers(
+          application_id: application.id,
+          country_codes: ["de"]
+        )
+
+      assert pool_ids(pools) == %{"de" => [de.id]}
+    end
+
+    test "nil country_codes returns every assigned server" do
+      application = application_fixture()
+
+      de =
+        signaling_server_fixture(%{"country" => "de"})
+        |> assign_signaling_server(application)
+
+      no_country = signaling_server_fixture() |> assign_signaling_server(application)
+
+      pools =
+        Applications.signaling_servers(
+          application_id: application.id,
+          country_codes: nil
+        )
+
+      assert pool_ids(pools) == %{"de" => [de.id], nil => [no_country.id]}
+    end
+
+    test "returns an empty map when nothing is assigned" do
+      application = application_fixture()
+
+      assert Applications.signaling_servers(
+               application_id: application.id,
+               country_codes: []
+             ) == %{}
     end
   end
 

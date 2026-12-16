@@ -813,12 +813,12 @@ defmodule VideoConference.SignalingServerAdminPortal.SignalingServersTest do
                {:error, :not_found}
     end
 
-    test "returns a disabled key" do
+    test "returns {:error, :not_found} for a disabled key" do
       key = signaling_server_api_key_fixture(signaling_server_fixture())
       {:ok, key} = SignalingServers.disable_signaling_server_api_key(key.id)
 
-      assert {:ok, %ApiKey{enabled: false}} =
-               SignalingServers.get_signaling_server_api_key_by_prefix(key.prefix)
+      assert SignalingServers.get_signaling_server_api_key_by_prefix(key.prefix) ==
+               {:error, :not_found}
     end
   end
 

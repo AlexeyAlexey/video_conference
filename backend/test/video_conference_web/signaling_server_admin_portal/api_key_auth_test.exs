@@ -62,6 +62,24 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuthTest do
       assert conn.assigns[:api_credential] == nil
     end
 
+    test "rejects a valid saak_ secret whose application is disabled", %{conn: conn} do
+      application = application_fixture()
+      {_key, secret} = application_api_key_with_secret_fixture(application)
+      {:ok, _application} = Applications.disable_application(application.id)
+
+      conn =
+        conn
+        |> put_req_header("x-api-key", secret)
+        |> ApiKeyAuth.call([])
+
+      assert conn.halted
+      assert conn.status == 401
+      assert conn.assigns[:api_credential] == nil
+
+      # Indistinguishable from an unknown prefix.
+      assert json_response(conn, 401) == %{"errors" => %{"detail" => "Unauthorized"}}
+    end
+
     test "rejects a saak_ secret whose prefix matches no stored credential", %{conn: conn} do
       conn =
         conn

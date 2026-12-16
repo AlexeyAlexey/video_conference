@@ -23,7 +23,13 @@ defmodule VideoConference.SignalingServerAdminPortal.Applications do
     ApplicationAdded,
     ApplicationDisabled,
     ApplicationEnabled,
-    ApplicationRenamed
+    ApplicationRenamed,
+    SharedLinkConnectionCredentials
+  }
+
+  alias VideoConference.SignalingServerAdminPortal.SignalingServers.{
+    SignalingServer,
+    SignalingServerApplication
   }
 
   @doc """
@@ -76,6 +82,19 @@ defmodule VideoConference.SignalingServerAdminPortal.Applications do
   Raises `Ecto.NoResultsError` if the application does not exist.
   """
   def get_application!(id), do: Repo.get!(Application, id)
+
+  @doc """
+  Gets an enabled application by id.
+
+  Returns `{:error, :not_found}` when the application does not exist
+  or is disabled — the caller cannot distinguish the two.
+  """
+  def enabled_application(id: id) do
+    case Repo.get_by(Application, id: id, enabled: true) do
+      nil -> {:error, :not_found}
+      %Application{} = application -> {:ok, application}
+    end
+  end
 
   @doc """
   Creates an application.
@@ -197,13 +216,32 @@ defmodule VideoConference.SignalingServerAdminPortal.Applications do
   def get_api_key!(id), do: Repo.get!(ApiKey, id)
 
   @doc """
-  Gets a single application API key by its stored `prefix`
+  Gets a single enabled application API key by its stored `prefix`
   (`"saak_" <> prefix_id`), returning `{:error, :not_found}` when no
-  key carries the prefix. Disabled keys are returned — rejecting them
-  is the caller's job.
+  enabled key carries the prefix — a disabled key is indistinguishable
+  from an unknown prefix.
+
+  The `:application_enabled` filter additionally requires the key's
+  owning application to be enabled: a key on a disabled application
+  returns `{:error, :not_found}` as well.
   """
   def get_api_key_by_prefix(prefix) when is_binary(prefix) do
-    case Repo.get_by(ApiKey, prefix: prefix) do
+    case Repo.get_by(ApiKey, prefix: prefix, enabled: true) do
+      nil -> {:error, :not_found}
+      api_key -> {:ok, api_key}
+    end
+  end
+
+  def get_api_key_by_prefix(prefix, :application_enabled) when is_binary(prefix) do
+    from(k in ApiKey,
+      join: a in assoc(k, :application),
+      where:
+        k.prefix == ^prefix and
+          k.enabled and
+          a.enabled
+    )
+    |> Repo.one()
+    |> case do
       nil -> {:error, :not_found}
       api_key -> {:ok, api_key}
     end
@@ -292,10 +330,81 @@ defmodule VideoConference.SignalingServerAdminPortal.Applications do
     ApiKey.changeset(api_key, attrs)
   end
 
+  @doc """
+  Resolves an authenticated `saak_` credential to its application.
+
+  The credential is the `{:application, %ApiKey{}}` tuple `ApiKeyAuth`
+  assigns to `conn.assigns.api_credential`. Returns
+  `{:ok, %Application{}}` when the application is enabled;
+  `{:error, :unauthorized}` for any other credential and
+  `{:error, :not_found}` when the application is disabled or missing —
+  the caller cannot distinguish the two.
+  """
+  def authenticated_application({:application, %ApiKey{} = api_key}) do
+    enabled_application(id: api_key.application_id)
+  end
+
+  def authenticated_application(_credential), do: {:error, :unauthorized}
+
   defp transaction_result({:ok, %{application: application}}), do: {:ok, application}
 
   defp transaction_result({:error, _operation, %Ecto.Changeset{} = changeset, _changes}),
     do: {:error, changeset}
 
   defp transaction_result({:error, _operation, error, _changes}), do: {:error, error}
+
+  ## Assigned signaling servers
+
+  @doc """
+  Returns the signaling servers assigned to the application grouped by
+  `country`, as a `%{country => [%SignalingServer{}]}` map of pools.
+
+  `country_codes` limits the result to those countries; `[]` or `nil`
+  groups servers of every country, including servers without a
+  `country`. Server `load` does not participate — selection within a
+  pool is the caller's job (`SharedLinkConnectionCredentials` rendezvous-selects
+  per shared link).
+  """
+  def signaling_servers(
+        application_id: application_id,
+        country_codes: country_codes
+      ) do
+    SignalingServer
+    |> join(:inner, [s], j in SignalingServerApplication, on: j.signaling_server_id == s.id)
+    |> where([_s, j], j.application_id == ^application_id)
+    |> filter_signaling_server_country(country_codes)
+    |> Repo.all()
+    |> Enum.group_by(& &1.country)
+  end
+
+  defp filter_signaling_server_country(query, codes) when codes in [nil, []], do: query
+
+  defp filter_signaling_server_country(query, codes) do
+    from [s, _j] in query, where: s.country in ^codes
+  end
+
+  @doc """
+  Resolves the connection credentials — `%{uri, topic, token,
+  country_code}` — for one participant of one shared link of the
+  application. `country_code` is an ISO alpha-2 code or the `"any"`
+  wildcard; the server is rendezvous-selected over the application's
+  assigned pool in that country — or over every assigned server for
+  `"any"`. `exp` is the join JWT's expiry in unix seconds. Delegates
+  to `SharedLinkConnectionCredentials.execute/1`.
+  """
+  def shared_link_connection_credentials(
+        application_id: application_id,
+        country_code: country_code,
+        shared_link_id: shared_link_id,
+        participant_id: participant_id,
+        exp: exp
+      ) do
+    SharedLinkConnectionCredentials.execute(
+      application_id: application_id,
+      country_code: country_code,
+      shared_link_id: shared_link_id,
+      participant_id: participant_id,
+      exp: exp
+    )
+  end
 end

@@ -352,13 +352,13 @@ defmodule VideoConference.SignalingServerAdminPortal.SignalingServers do
   def get_signaling_server_api_key!(id), do: Repo.get!(ApiKey, id)
 
   @doc """
-  Gets a single signaling server API key by its stored `prefix`
+  Gets a single enabled signaling server API key by its stored `prefix`
   (`"sigak_" <> prefix_id`), returning `{:error, :not_found}` when no
-  key carries the prefix. Disabled keys are returned — rejecting them
-  is the caller's job.
+  enabled key carries the prefix — a disabled key is indistinguishable
+  from an unknown prefix.
   """
   def get_signaling_server_api_key_by_prefix(prefix) when is_binary(prefix) do
-    case Repo.get_by(ApiKey, prefix: prefix) do
+    case Repo.get_by(ApiKey, prefix: prefix, enabled: true) do
       nil -> {:error, :not_found}
       api_key -> {:ok, api_key}
     end

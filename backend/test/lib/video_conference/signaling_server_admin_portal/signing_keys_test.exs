@@ -184,6 +184,61 @@ defmodule VideoConference.SignalingServerAdminPortal.SigningKeysTest do
     end
   end
 
+  describe "first_enabled_signing_key/0" do
+    test "returns nil when there are no keys" do
+      assert SigningKeys.first_enabled_signing_key() == nil
+    end
+
+    test "returns nil when every key is disabled" do
+      {:ok, _} = SigningKeys.disable_signing_key(signing_key_fixture())
+
+      assert SigningKeys.first_enabled_signing_key() == nil
+    end
+
+    test "skips disabled and deleted keys" do
+      {:ok, _} = SigningKeys.disable_signing_key(signing_key_fixture())
+      {:ok, _} = SigningKeys.delete_signing_key(signing_key_fixture())
+      live = signing_key_fixture()
+
+      assert SigningKeys.first_enabled_signing_key().id == live.id
+    end
+
+    test "returns the earliest-inserted enabled key" do
+      disabled_first = signing_key_fixture()
+      first = signing_key_fixture()
+      second = signing_key_fixture()
+
+      {:ok, _} = SigningKeys.disable_signing_key(disabled_first)
+
+      # inserted_at has second precision; pin it so ordering is
+      # deterministic.
+      PortalRepo.update_all(
+        from(k in SigningKey, where: k.id == ^second.id),
+        set: [inserted_at: NaiveDateTime.add(first.inserted_at, -60, :second)]
+      )
+
+      assert SigningKeys.first_enabled_signing_key().id == second.id
+    end
+  end
+
+  describe "decrypt_signing_key/1" do
+    test "decrypts the stored private key" do
+      {public_pem, private_pem} = signing_key_pair_fixture()
+
+      key =
+        signing_key_fixture(%{"public_key" => public_pem, "private_key" => private_pem})
+
+      assert {:ok, ^private_pem} = SigningKeys.decrypt_signing_key(key)
+    end
+
+    test "returns :error for a nil or undecryptable ciphertext" do
+      assert SigningKeys.decrypt_signing_key(%SigningKey{private_key: nil}) == :error
+
+      assert SigningKeys.decrypt_signing_key(%SigningKey{private_key: "not-encrypted"}) ==
+               :error
+    end
+  end
+
   describe "change_signing_key/2" do
     test "returns a changeset for tracking changes" do
       key = signing_key_fixture()

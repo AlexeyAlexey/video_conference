@@ -261,10 +261,17 @@ defmodule VideoConference.Countries do
     "zw" => "Zimbabwe"
   }
 
+  @codes MapSet.new(Map.keys(@names))
+
   @doc """
   Returns the supported ISO alpha-2 codes.
   """
   def codes, do: Map.keys(@names)
+
+  @doc """
+  Returns whether `code` is a supported ISO alpha-2 code.
+  """
+  def code_exist?(code), do: MapSet.member?(@codes, code)
 
   @doc """
   Returns the display name for a supported code, or `nil`.

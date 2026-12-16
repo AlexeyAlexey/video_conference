@@ -14,6 +14,7 @@ defmodule VideoConference.SignalingServerAdminPortal.SigningKeys do
   """
 
   import Ecto.Query, warn: false
+  alias VideoConference.SignalingServerAdminPortal.KeyEncryption
   alias VideoConference.SignalingServerAdminPortal.Repo
   alias VideoConference.SignalingServerAdminPortal.SigningKeys.SigningKey
 
@@ -145,6 +146,30 @@ defmodule VideoConference.SignalingServerAdminPortal.SigningKeys do
     |> SigningKey.delete_changeset(DateTime.utc_now())
     |> Repo.update(stale_error_field: :lock_version)
   end
+
+  @doc """
+  Returns the first enabled, non-deleted signing key ordered by
+  `inserted_at` — the key join JWTs are signed with — or `nil` when no
+  usable key exists.
+  """
+  def first_enabled_signing_key do
+    Repo.one(
+      from k in SigningKey,
+        where: is_nil(k.deleted_at) and k.enabled,
+        order_by: [asc: k.inserted_at],
+        limit: 1
+    )
+  end
+
+  @doc """
+  Decrypts a signing key's stored `private_key` ciphertext, returning
+  `{:ok, pem}` or `:error` when the key carries no usable secret.
+  """
+  def decrypt_signing_key(%SigningKey{private_key: ciphertext})
+      when is_binary(ciphertext),
+      do: KeyEncryption.decrypt(ciphertext)
+
+  def decrypt_signing_key(_key), do: :error
 
   defp fetch_signing_key(%SigningKey{} = key), do: key
   defp fetch_signing_key(id), do: get_signing_key!(id)

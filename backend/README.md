@@ -148,6 +148,44 @@ To do the same by hand in the portal UIs:
 
 If no app is marked `self` (or it has no enabled API key), shared-link credential requests fail with `503`. Remote `422` responses (e.g. no server in the resolved country) pass through as `422`.
 
+## Signaling server admin portal
+
+A third administrative UI lives under `/signaling-server-admin`, forwarded from the main router to `VideoConferenceWeb.SignalingServerAdminPortal.Router` (`lib/video_conference_web/signaling_server_admin_portal/router.ex`). It manages the registry of signaling servers and the third-party applications that integrate with them — applications (each bound to a `channel_name`), application↔server assignments, portal-global JWT signing keys, and API keys.
+
+Like the stream portal it uses its **own database**: `VideoConference.SignalingServerAdminPortal.Repo` backed by `SIGNALING_SERVER_ADMIN_DATABASE_PATH`, with migrations in `priv/signaling_server_admin_portal_repo/migrations`.
+
+**Browser UI** — email/password auth via `SignalingServerAdminPortal.AdminAuth`, cookie sessions, same default credentials `admin@admin.com` / `admin` seeded by migration — change immediately on any real deployment.
+
+- **Sign in:** `http://localhost:4000/signaling-server-admin/log-in`
+- **Dashboard:** `http://localhost:4000/signaling-server-admin`
+- **Settings:** `/signaling-server-admin/settings` — change password (expires all sessions)
+- **Applications:** `/signaling-server-admin/applications` — manage applications and their `channel_name`; issue application (`saak_`) credentials under `/applications/api-keys`
+- **Signaling servers:** `/signaling-server-admin/signaling-servers` — manage servers (unique `host`, optional `country`), assign them to applications, and issue signaling server (`sigak_`) credentials under `/signaling-servers/api-keys`
+- **Signing keys:** `/signing-server-admin/signing-keys` — register or generate JWT signing key pairs; the first enabled key signs join tokens and its record id is the JWT `kid`
+
+**JSON API** — authenticated by the `X-API-Key` header via the `ApiKeyAuth` plug, which assigns `conn.assigns.api_credential`. The secret prefix selects the credential type: `sigak_` = signaling server key (`signaling_server_api_keys`), `saak_` = application key (`application_api_keys`). A `saak_` credential additionally requires its owning application to be enabled — a key on a disabled application is indistinguishable from an unknown one. All auth failures return the same `401 {"errors": {"detail": "Unauthorized"}}`.
+
+| Endpoint | Credential | Purpose |
+|----------|------------|---------|
+| `POST /signaling-server-admin/api/application/shared-link-connection-credentials` | `saak_` | Issue connection credentials for one participant of one shared link: resolve `{"country_code", "shared_link_id", "participant_id"}` to `{"uri", "topic", "token", "country_code"}`. `country_code` is an ISO alpha-2 code or the `"any"` wildcard (whole assigned pool, including servers without a country); the server is rendezvous-selected from the application's assigned pool so every participant of a shared link lands on the same signaling server. `uri` is `<scheme>://<host>/socket` (scheme from `SIGNALING_SERVER_SOCKET_SCHEME`, `ws`/`wss`, default `wss`); `topic` is `shared_link_conference:<application_id>/<shared_link_id>`; `token` is a join JWT (1 h expiry) signed by the portal's first enabled signing key. Only applications bound to the `shared_link_conference` channel are served. Errors: `400` malformed body (non-alpha-2/`"any"` country code, empty or >64-char `shared_link_id`, non-integer `participant_id`), `401` wrong credential type (`sigak_`), `422` unsupported channel or unsatisfiable `country_code` (body names the code), `503` no usable signing key. |
+
+```bash
+curl -X POST "https://host/signaling-server-admin/api/application/shared-link-connection-credentials" \
+  -H "X-API-Key: saak_<uuid>_<random>" \
+  -H "Content-Type: application/json" \
+  -d '{"country_code": "de", "shared_link_id": "conf-abc", "participant_id": 7}'
+# → {"uri": "wss://sig1.example.test/socket",
+#    "topic": "shared_link_conference:<application_id>/conf-abc",
+#    "token": "<jwt>",
+#    "country_code": "de"}
+```
+
+**`shared_link_id` is exposed to the signaling tier** — it is embedded verbatim in `topic` and in the JWT `shared_link_id` claim, both readable by signaling servers, so it must not carry sensitive information.
+
+**Event store** — same shape as the stream portal: `SignalingServerAdminPortal.EventStore` with listener processes configured under `config :video_conference, :signaling_server_admin_portal` (`event_listeners`, `event_listener_poll_interval`; `socket_scheme` configures the API's `uri` scheme).
+
+**LiveView + `forward` caveat** — same as `/admin` and `/stream-server-admin`: the router keeps `/signaling-server-admin`-prefixed **mirror `live` routes** solely for `route_info` resolution.
+
 ## Docker
 
 ### Build

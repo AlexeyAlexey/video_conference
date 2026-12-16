@@ -3,6 +3,8 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
 
   import VideoConferenceWeb.SignalingServerAdminPortal.AdminAuth
 
+  alias VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuth
+
   pipeline :browser do
     plug :accepts, ["html"]
     plug :fetch_session
@@ -15,6 +17,14 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
 
   pipeline :api do
     plug :accepts, ["json"]
+  end
+
+  scope "/api/application", VideoConferenceWeb.SignalingServerAdminPortal.Applications do
+    pipe_through [:api, ApiKeyAuth]
+
+    post "/shared-link-connection-credentials",
+         SharedLinkConnectionCredentialsController,
+         :show
   end
 
   scope "/", VideoConferenceWeb.SignalingServerAdminPortal do

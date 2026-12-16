@@ -8,8 +8,10 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuth do
   selects the credential table (`"sigak"` for signaling server API
   keys, `"saak"` for application API keys), the credential is looked up
   by its stored `env_prefix <> "_" <> prefix_id` `prefix`, the secret is
-  verified against the stored bcrypt hash, and the credential must be
-  enabled. On success the credential is assigned as
+  verified against the stored bcrypt hash. The lookups resolve only
+  enabled credentials — an `"saak"` credential additionally requires
+  its owning application to be enabled. On success the credential is
+  assigned as
   `conn.assigns.api_credential` in the shape `{:signaling_server, key}`
   or `{:application, key}`; every failure halts the connection with a
   401 JSON response.
@@ -37,7 +39,6 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuth do
   defp authenticate(conn, secret) do
     with {:ok, env_prefix, prefix} <- parse_secret(secret),
          {:ok, credential} <- fetch_credential(env_prefix, prefix),
-         true <- credential.enabled,
          true <- ApiKeySecret.verify(secret, credential.hashed_api_key) do
       assign(conn, :api_credential, credential_assign(env_prefix, credential))
     else
@@ -62,7 +63,7 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.ApiKeyAuth do
     lookup =
       case env_prefix do
         "sigak" -> fn -> SignalingServers.get_signaling_server_api_key_by_prefix(prefix) end
-        "saak" -> fn -> Applications.get_api_key_by_prefix(prefix) end
+        "saak" -> fn -> Applications.get_api_key_by_prefix(prefix, :application_enabled) end
         _other -> fn -> {:error, :not_found} end
       end
 

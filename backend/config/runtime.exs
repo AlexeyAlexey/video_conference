@@ -24,6 +24,9 @@ config :video_conference, :signaling_server,
   url: System.get_env("SIGNALING_SERVER_URL"),
   private_key: System.get_env("SIGNALING_SERVER_PRIVATE_KEY")
 
+config :video_conference, :signaling_server_admin_portal,
+  socket_scheme: System.get_env("SIGNALING_SERVER_SOCKET_SCHEME") || "wss"
+
 if config_env() == :prod do
   # database_url =
   #   System.get_env("DATABASE_URL") ||
