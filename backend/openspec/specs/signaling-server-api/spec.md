@@ -16,8 +16,11 @@ the `X-API-Key` header. The system SHALL dispatch on the secret's
 `env_prefix` to select the credential table (`"sigak"` for signaling
 server API keys, `"saak"` for application API keys), look the credential
 up by its stored `prefix`, verify the presented secret against the
-stored hash, and require the credential to be enabled. Requests failing
-any of these steps SHALL be rejected with 401 and a JSON error body.
+stored hash, and require the credential to be enabled. For an `saak_`
+credential the lookup SHALL also require the credential's owning
+application to be enabled; a key on a disabled application SHALL be
+indistinguishable from an unknown prefix. Requests failing any of
+these steps SHALL be rejected with 401 and a JSON error body.
 
 #### Scenario: Valid enabled credential authenticates
 
@@ -28,6 +31,11 @@ any of these steps SHALL be rejected with 401 and a JSON error body.
 
 - **WHEN** a request presents an `X-API-Key` secret whose `saak` prefix matches an enabled application API key and whose secret verifies
 - **THEN** the request is authenticated as that key's application
+
+#### Scenario: Application credential on a disabled application rejected
+
+- **WHEN** a request presents a valid `saak_` secret whose owning application is disabled
+- **THEN** the request is rejected with 401, indistinguishable from an unknown prefix
 
 #### Scenario: Missing or malformed header
 
@@ -56,5 +64,5 @@ any of these steps SHALL be rejected with 401 and a JSON error body.
 
 #### Scenario: Failures are indistinguishable
 
-- **WHEN** a request is rejected for a missing header, a malformed secret, an unknown prefix, a disabled credential, or a wrong secret
+- **WHEN** a request is rejected for a missing header, a malformed secret, an unknown prefix, a disabled credential, a credential on a disabled application, or a wrong secret
 - **THEN** every rejection returns the same 401 status and JSON error body, so the failure reason cannot be distinguished
