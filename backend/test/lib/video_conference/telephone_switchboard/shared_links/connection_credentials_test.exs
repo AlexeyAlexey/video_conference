@@ -8,7 +8,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
   alias VideoConference.SignalingServicesFixtures
-  alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
+  alias VideoConference.Streaming.AuthTokenTestHelper
   alias VideoConference.TelephoneSwitchboard.SharedLinks
 
   # Registers the self signaling service app and stubs the remote

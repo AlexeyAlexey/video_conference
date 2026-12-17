@@ -1,9 +1,9 @@
-defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentialsTest do
+defmodule VideoConference.Streaming.ConnectionCredentialsTest do
   use VideoConferenceWeb.ConnCase
 
   alias VideoConference.AdminPortal.StreamService
-  alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
-  alias VideoConference.TelephoneSwitchboard.ConnectionCredentials
+  alias VideoConference.Streaming.AuthTokenTestHelper
+  alias VideoConference.Streaming.ConnectionCredentials
 
   describe "for/1 with conference connection" do
     test "returns video credentials built from the resolved url and cert_hash" do

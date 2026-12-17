@@ -8,7 +8,7 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.Repo
   alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
-  alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
+  alias VideoConference.Streaming.AuthTokenTestHelper
   alias VideoConference.TelephoneSwitchboard.PhoneCalls
   alias VideoConference.TelephoneSwitchboard.PhoneCalls.PhoneCall
 

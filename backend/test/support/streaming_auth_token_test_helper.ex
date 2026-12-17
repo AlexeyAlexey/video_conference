@@ -1,5 +1,5 @@
-defmodule VideoConference.TelephoneSwitchboard.AuthTokenTestHelper do
-  alias VideoConference.TelephoneSwitchboard.AuthToken
+defmodule VideoConference.Streaming.AuthTokenTestHelper do
+  alias VideoConference.Streaming.AuthToken
 
   # The second argument selects the verification key — a
   # `%{public_key:, algorithm:}` map verifying tokens signed by a

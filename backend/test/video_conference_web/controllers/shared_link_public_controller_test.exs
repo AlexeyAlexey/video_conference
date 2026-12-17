@@ -16,7 +16,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.SignalingServicesFixtures
-  alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
+  alias VideoConference.Streaming.AuthTokenTestHelper
 
   setup %{conn: conn} do
     phone =

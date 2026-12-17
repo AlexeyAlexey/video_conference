@@ -1,4 +1,4 @@
-defmodule VideoConference.TelephoneSwitchboard.AuthToken do
+defmodule VideoConference.Streaming.AuthToken do
   use Joken.Config
 
   # def token_config do

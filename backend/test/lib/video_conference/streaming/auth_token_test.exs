@@ -1,8 +1,8 @@
-defmodule VideoConference.TelephoneSwitchboard.AuthTokenTest do
+defmodule VideoConference.Streaming.AuthTokenTest do
   use VideoConferenceWeb.ConnCase
 
   alias VideoConference.AdminPortal.StreamService
-  alias VideoConference.TelephoneSwitchboard.AuthToken
+  alias VideoConference.Streaming.AuthToken
 
   describe "generate_token/2" do
     for algorithm <- ["RS256", "ES256"] do

@@ -1,7 +1,7 @@
-defmodule VideoConference.TelephoneSwitchboard.ConnectionCredentials do
+defmodule VideoConference.Streaming.ConnectionCredentials do
   @stream_type ["video", "audio", "event"]
 
-  alias VideoConference.TelephoneSwitchboard.AuthToken
+  alias VideoConference.Streaming.AuthToken
 
   def for(
         connection_type: "conference" = connection_type,
