@@ -14,6 +14,8 @@ defmodule VideoConference.StreamServerAdminPortalFixtures do
     StreamServerPublicKey
   }
 
+  alias VideoConference.StreamServerAdminPortal.SigningKeys
+  alias VideoConference.StreamServerAdminPortal.SigningKeys.SigningKey
   alias VideoConference.StreamServerAdminPortal.StreamServers
   alias VideoConference.StreamServerAdminPortal.StreamServers.ApiKey, as: StreamServerApiKey
   alias VideoConference.StreamServerAdminPortal.StreamServers.StreamServer
@@ -129,5 +131,37 @@ defmodule VideoConference.StreamServerAdminPortalFixtures do
   def stream_server_api_key_with_secret_fixture(%StreamServer{} = stream_server, attrs \\ %{}) do
     api_key = stream_server_api_key_fixture(stream_server, attrs)
     {api_key, api_key.plaintext_key}
+  end
+
+  def unique_signing_key_name, do: "signing-key-#{System.unique_integer([:positive])}"
+
+  @doc """
+  Returns `{public_pem, private_pem}` — a freshly generated key pair
+  for the given supported algorithm, for tests that paste a real pair.
+  """
+  def signing_key_pair_fixture(algorithm \\ "RS256") do
+    SigningKeys.generate_key_pair(algorithm)
+  end
+
+  @doc """
+  Registers a signing key backed by a real generated pair — the pair
+  validation in the create changeset rejects fixture PEMs that are not
+  an actual matching public/private pair.
+  """
+  def signing_key_fixture(attrs \\ %{}) do
+    {public_pem, private_pem} = signing_key_pair_fixture("RS256")
+
+    {:ok, %SigningKey{} = signing_key} =
+      attrs
+      |> Enum.into(%{
+        "name" => unique_signing_key_name(),
+        "algorithm" => "RS256",
+        "public_key" => public_pem,
+        "private_key" => private_pem,
+        "enabled" => true
+      })
+      |> SigningKeys.create_signing_key()
+
+    signing_key
   end
 end

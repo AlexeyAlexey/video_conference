@@ -7,7 +7,8 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.AdminComponents do
   @doc """
   Renders the stream server admin portal sidebar with the portal
   navigation: a link to the dashboard, a "Stream servers" item with its
-  "API keys" sub-item, an "Applications" item with its
+  "API keys" sub-item, a link to the signing keys page, an
+  "Applications" item with its
   "API keys", "Stream server public keys" and "Stream servers" sub-items,
   the signed-in admin's email, a
   link to the settings page with its "Change password" sub-item, and a
@@ -64,6 +65,11 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.AdminComponents do
               </.link>
             </li>
           </ul>
+        </li>
+        <li>
+          <.link id="sidebar-signing-keys-link" navigate="/stream-server-admin/signing-keys">
+            <.icon name="hero-key" class="size-4" /> Signing keys
+          </.link>
         </li>
         <li>
           <.link id="sidebar-applications-link" navigate="/stream-server-admin/applications">
