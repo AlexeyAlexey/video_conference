@@ -3,18 +3,24 @@ defmodule VideoConference.AdminPortal.SignalingServices do
   The AdminPortal SignalingServices context.
 
   Keeps the local registry of remote signaling service applications —
-  their remote ids, base URLs, and channel bindings (`channel_name`,
-  chosen at creation and immutable afterwards). `self` marks the app
-  representing this deployment per channel — at most one per
-  `channel_name`. Apps cannot be deleted — `enabled` activates or
-  deactivates them — and every write is guarded by `lock_version`
-  optimistic locking.
+  their remote ids, base URLs, `saak_` API key secrets, and channel
+  bindings (`channel_name`, chosen at creation and immutable
+  afterwards). `self` marks the app representing this deployment per
+  channel — at most one per `channel_name`. Apps cannot be deleted —
+  `enabled` activates or deactivates them. Keys are soft-deleted
+  (`deleted_at`) and every write is guarded by `lock_version`
+  optimistic locking; deleting a key also wipes its stored secret.
   """
 
   import Ecto.Query, warn: false
   alias VideoConference.Repo
 
-  alias VideoConference.AdminPortal.SignalingServices.SignalingServiceApp
+  alias VideoConference.AdminPortal.SignalingServices.KeyEncryption
+
+  alias VideoConference.AdminPortal.SignalingServices.{
+    SignalingServiceApp,
+    SignalingServiceAppApiKey
+  }
 
   @doc """
   Returns the channel names an app's `channel_name` may take.
@@ -164,5 +170,161 @@ defmodule VideoConference.AdminPortal.SignalingServices do
   """
   def change_app(%SignalingServiceApp{} = app, attrs \\ %{}) do
     SignalingServiceApp.changeset(app, attrs)
+  end
+
+  ## API keys
+
+  @doc """
+  Returns the non-deleted API keys of the given app, ordered by name.
+  """
+  def list_api_keys(signaling_service_app_id) do
+    Repo.all(
+      from k in SignalingServiceAppApiKey,
+        where:
+          k.signaling_service_app_id == ^signaling_service_app_id and
+            is_nil(k.deleted_at),
+        order_by: [asc: k.name]
+    )
+  end
+
+  @doc """
+  Gets a single non-deleted API key.
+
+  Raises `Ecto.NoResultsError` if the key does not exist or is deleted.
+  """
+  def get_api_key!(id) do
+    Repo.one!(
+      from k in SignalingServiceAppApiKey,
+        where: k.id == ^id and is_nil(k.deleted_at)
+    )
+  end
+
+  @doc """
+  Registers a pasted API key secret for an app. `attrs` carries `name`,
+  `api_key` (plaintext), and `signaling_service_app_id`; the secret is
+  encrypted before it is stored.
+  """
+  def create_api_key(attrs \\ %{}) do
+    %SignalingServiceAppApiKey{}
+    |> SignalingServiceAppApiKey.changeset(attrs)
+    |> Repo.insert()
+  end
+
+  @doc """
+  Renames an API key.
+
+  Accepts a key id or a loaded `%SignalingServiceAppApiKey{}` — see
+  `rename_app/2`.
+  """
+  def rename_api_key(key_or_id, name) do
+    key_or_id
+    |> fetch_api_key()
+    |> SignalingServiceAppApiKey.name_changeset(%{"name" => name})
+    |> Repo.update(stale_error_field: :lock_version)
+  end
+
+  @doc """
+  Enables an API key. Fails on the `enabled` field when the app already
+  has an enabled key.
+
+  Accepts a key id or a loaded `%SignalingServiceAppApiKey{}` — see
+  `rename_app/2`.
+  """
+  def enable_api_key(key_or_id), do: set_api_key_enabled(key_or_id, true)
+
+  @doc """
+  Disables an API key. Always allowed.
+
+  Accepts a key id or a loaded `%SignalingServiceAppApiKey{}` — see
+  `rename_app/2`.
+  """
+  def disable_api_key(key_or_id), do: set_api_key_enabled(key_or_id, false)
+
+  defp set_api_key_enabled(key_or_id, enabled) do
+    key_or_id
+    |> fetch_api_key()
+    |> SignalingServiceAppApiKey.enabled_changeset(%{"enabled" => enabled})
+    |> Repo.update(stale_error_field: :lock_version)
+  end
+
+  defp fetch_api_key(%SignalingServiceAppApiKey{} = api_key), do: api_key
+  defp fetch_api_key(id), do: get_api_key!(id)
+
+  @doc """
+  Returns an `%Ecto.Changeset{}` for tracking API key changes.
+  """
+  def change_api_key(%SignalingServiceAppApiKey{} = api_key, attrs \\ %{}) do
+    SignalingServiceAppApiKey.changeset(api_key, attrs)
+  end
+
+  @doc """
+  Soft-deletes an API key: sets `deleted_at` and nulls `api_key` in the
+  same write, so the deleted row carries no usable secret.
+  """
+  def delete_api_key(%SignalingServiceAppApiKey{} = api_key) do
+    api_key
+    |> SignalingServiceAppApiKey.delete_changeset(DateTime.utc_now())
+    |> Repo.update(stale_error_field: :lock_version)
+  end
+
+  @doc """
+  Decrypts a stored `api_key` ciphertext, returning `{:ok, plaintext}`
+  or `:error`.
+  """
+  def decrypt_api_key(%SignalingServiceAppApiKey{api_key: ciphertext})
+      when is_binary(ciphertext) do
+    KeyEncryption.decrypt(ciphertext)
+  end
+
+  def decrypt_api_key(%SignalingServiceAppApiKey{}), do: :error
+
+  @doc """
+  Returns whether the app has a live enabled API key — the credential
+  used for remote signaling service calls on the app's behalf. A
+  disabled app reports false even when it holds an enabled key.
+  """
+  def has_enabled_api_key?(signaling_service_app_id) do
+    Repo.exists?(
+      from k in SignalingServiceAppApiKey,
+        join: a in assoc(k, :signaling_service_app),
+        where:
+          k.signaling_service_app_id == ^signaling_service_app_id and
+            is_nil(k.deleted_at) and
+            k.enabled == true and a.enabled == true
+    )
+  end
+
+  @doc """
+  Returns the `self` app's remote credential on the given channel —
+  `{:ok, host, decrypted_secret}` of the enabled app marked `self` on
+  `channel_name` and its enabled API key, for remote signaling service
+  calls made on this deployment's own behalf. Returns `{:error,
+  :no_self_app}` when no enabled app on the channel is marked `self`,
+  and `{:error, :no_enabled_api_key}` when it has no enabled key or its
+  stored secret fails to decrypt.
+  """
+  def self_credential(channel_name) do
+    Repo.one(
+      from a in SignalingServiceApp,
+        left_join: k in assoc(a, :api_keys),
+        on: is_nil(k.deleted_at) and k.enabled == true,
+        where:
+          a.self == true and a.enabled == true and
+            a.channel_name == ^channel_name,
+        select: {a.host, k}
+    )
+    |> case do
+      nil -> {:error, :no_self_app}
+      {_host, nil} -> {:error, :no_enabled_api_key}
+      {host, api_key} -> decrypt_credential(host, api_key)
+    end
+  end
+
+  defp decrypt_credential(host, %SignalingServiceAppApiKey{} = api_key) do
+    with {:ok, secret} <- decrypt_api_key(api_key) do
+      {:ok, host, secret}
+    else
+      _ -> {:error, :no_enabled_api_key}
+    end
   end
 end

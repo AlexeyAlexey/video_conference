@@ -94,6 +94,14 @@ defmodule VideoConferenceWeb.AdminPortal.AdminComponents do
                 Apps
               </.link>
             </li>
+            <li>
+              <.link
+                id="sidebar-signaling-service-api-keys-link"
+                navigate="/admin/signaling-service/apps/api-keys"
+              >
+                API Keys
+              </.link>
+            </li>
           </ul>
         </li>
         <li class="menu-title">

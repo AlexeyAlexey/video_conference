@@ -281,6 +281,7 @@ defmodule VideoConferenceWeb.AdminPortal.SignalingServices.AppsLive do
                 <th>Description</th>
                 <th>Enabled</th>
                 <th>Self</th>
+                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -420,6 +421,44 @@ defmodule VideoConferenceWeb.AdminPortal.SignalingServices.AppsLive do
                   >
                     Mark self
                   </button>
+                </td>
+                <td class="text-right whitespace-nowrap">
+                  <div id={"app-actions-#{app.id}"} class="inline-block">
+                    <button
+                      type="button"
+                      id={"app-actions-button-#{app.id}"}
+                      popovertarget={"app-actions-menu-#{app.id}"}
+                      style={"anchor-name:--app-actions-#{app.id}"}
+                      class="btn btn-ghost btn-xs btn-square"
+                      title="App actions"
+                    >
+                      <.icon name="hero-ellipsis-vertical" class="size-4" />
+                    </button>
+                    <ul
+                      popover
+                      id={"app-actions-menu-#{app.id}"}
+                      style={
+                        "position-anchor:--app-actions-#{app.id}; position-try-fallbacks: flip-block"
+                      }
+                      class="dropdown dropdown-end menu w-28 rounded-box border border-base-300 bg-base-100 p-2 shadow"
+                    >
+                      <li>
+                        <button
+                          type="button"
+                          id={"api-keys-app-#{app.id}"}
+                          phx-click={
+                            JS.navigate(
+                              "/admin/signaling-service/apps/api-keys?app_id=#{app.id}"
+                            )
+                          }
+                          popovertarget={"app-actions-menu-#{app.id}"}
+                          popovertargetaction="hide"
+                        >
+                          API Keys
+                        </button>
+                      </li>
+                    </ul>
+                  </div>
                 </td>
               </tr>
             </tbody>

@@ -17,6 +17,7 @@ defmodule VideoConference.AdminPortal.SignalingServices.SignalingServiceApp do
   import Ecto.Changeset
   import Ecto.Query, only: [from: 2]
 
+  alias VideoConference.AdminPortal.SignalingServices.SignalingServiceAppApiKey
   alias VideoConference.Repo
 
   @channel_names ~w(shared_link_conference phone_call)
@@ -30,6 +31,8 @@ defmodule VideoConference.AdminPortal.SignalingServices.SignalingServiceApp do
     field :self, :boolean, default: false
     field :enabled, :boolean, default: false
     field :lock_version, :integer, default: 1
+
+    has_many :api_keys, SignalingServiceAppApiKey
 
     timestamps()
   end

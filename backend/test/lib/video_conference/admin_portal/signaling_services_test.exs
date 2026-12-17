@@ -2,7 +2,9 @@ defmodule VideoConference.AdminPortal.SignalingServicesTest do
   use VideoConference.DataCase, async: false
 
   alias VideoConference.AdminPortal.SignalingServices
+  alias VideoConference.AdminPortal.SignalingServices.KeyEncryption
   alias VideoConference.AdminPortal.SignalingServices.SignalingServiceApp
+  alias VideoConference.AdminPortal.SignalingServices.SignalingServiceAppApiKey
   alias VideoConference.Repo
 
   import VideoConference.SignalingServicesFixtures
@@ -375,6 +377,260 @@ defmodule VideoConference.AdminPortal.SignalingServicesTest do
 
       assert {:error, changeset} = SignalingServices.mark_app_self(app)
       assert %{lock_version: [_ | _]} = errors_on(changeset)
+    end
+  end
+
+  describe "api keys" do
+    test "create_api_key/1 stores the secret encrypted" do
+      app = app_fixture()
+
+      assert {:ok, %SignalingServiceAppApiKey{} = key} =
+               SignalingServices.create_api_key(%{
+                 "name" => "prod",
+                 "api_key" => "saak_plaintext_secret",
+                 "signaling_service_app_id" => app.id
+               })
+
+      assert key.api_key != "saak_plaintext_secret"
+      assert key.api_key != nil
+      assert {:ok, "saak_plaintext_secret"} = KeyEncryption.decrypt(key.api_key)
+    end
+
+    test "create_api_key/1 requires name, api_key, and app id" do
+      assert {:error, changeset} = SignalingServices.create_api_key(%{})
+
+      errors = errors_on(changeset)
+      assert errors.name == ["can't be blank"]
+      assert errors.api_key == ["can't be blank"]
+      assert errors.signaling_service_app_id == ["can't be blank"]
+    end
+
+    test "list_api_keys/1 returns only the app's live keys" do
+      app = app_fixture()
+      other_app = app_fixture()
+      key = api_key_fixture(app, %{"name" => "mine"})
+      _other = api_key_fixture(other_app)
+      deleted = api_key_fixture(app, %{"name" => "gone", "enabled" => false})
+      {:ok, _} = SignalingServices.delete_api_key(deleted)
+
+      assert [%SignalingServiceAppApiKey{id: id}] = SignalingServices.list_api_keys(app.id)
+      assert id == key.id
+    end
+
+    test "get_api_key!/1 raises for a deleted key" do
+      app = app_fixture()
+      key = api_key_fixture(app)
+      {:ok, _} = SignalingServices.delete_api_key(key)
+
+      assert_raise Ecto.NoResultsError, fn -> SignalingServices.get_api_key!(key.id) end
+    end
+
+    test "rename_api_key/2 renames without touching the secret" do
+      app = app_fixture()
+      key = api_key_fixture(app, %{"api_key" => "saak_unchanged"})
+
+      assert {:ok, %SignalingServiceAppApiKey{} = renamed} =
+               SignalingServices.rename_api_key(key, "renamed")
+
+      assert renamed.name == "renamed"
+      assert renamed.api_key == key.api_key
+      assert renamed.lock_version == key.lock_version + 1
+    end
+
+    test "rename_api_key/2 fails on a stale copy" do
+      app = app_fixture()
+      key = api_key_fixture(app)
+      assert {:ok, _} = SignalingServices.rename_api_key(key, "first")
+
+      assert {:error, changeset} = SignalingServices.rename_api_key(key, "second")
+      assert %{lock_version: [_ | _]} = errors_on(changeset)
+    end
+
+    test "delete_api_key/1 soft-deletes and wipes the secret" do
+      app = app_fixture()
+      key = api_key_fixture(app)
+
+      assert {:ok, %SignalingServiceAppApiKey{} = deleted} =
+               SignalingServices.delete_api_key(key)
+
+      assert deleted.deleted_at != nil
+
+      row = Repo.get(SignalingServiceAppApiKey, key.id)
+      assert row.deleted_at != nil
+      assert row.api_key == nil
+    end
+
+    test "create_api_key/1 defaults enabled to true" do
+      app = app_fixture()
+
+      assert {:ok, %SignalingServiceAppApiKey{enabled: true}} =
+               SignalingServices.create_api_key(%{
+                 "name" => "prod",
+                 "api_key" => "saak_secret",
+                 "signaling_service_app_id" => app.id
+               })
+    end
+
+    test "create_api_key/1 allows only one enabled key per app" do
+      app = app_fixture()
+      _enabled = api_key_fixture(app, %{"enabled" => true})
+
+      assert {:error, changeset} =
+               SignalingServices.create_api_key(%{
+                 "name" => "second",
+                 "api_key" => "saak_second",
+                 "enabled" => true,
+                 "signaling_service_app_id" => app.id
+               })
+
+      assert %{enabled: ["only one enabled API key per app is allowed"]} =
+               errors_on(changeset)
+
+      assert {:ok, %SignalingServiceAppApiKey{enabled: false}} =
+               SignalingServices.create_api_key(%{
+                 "name" => "second",
+                 "api_key" => "saak_second",
+                 "enabled" => false,
+                 "signaling_service_app_id" => app.id
+               })
+    end
+
+    test "enable_api_key/1 enables a key and increments lock_version" do
+      app = app_fixture()
+      key = api_key_fixture(app, %{"enabled" => false})
+
+      assert {:ok, %SignalingServiceAppApiKey{} = enabled} =
+               SignalingServices.enable_api_key(key)
+
+      assert enabled.enabled == true
+      assert enabled.lock_version == key.lock_version + 1
+    end
+
+    test "enable_api_key/1 fails when another key is already enabled" do
+      app = app_fixture()
+      _enabled = api_key_fixture(app, %{"enabled" => true})
+      disabled = api_key_fixture(app, %{"enabled" => false})
+
+      assert {:error, changeset} = SignalingServices.enable_api_key(disabled)
+
+      assert %{enabled: ["only one enabled API key per app is allowed"]} =
+               errors_on(changeset)
+
+      assert SignalingServices.get_api_key!(disabled.id).enabled == false
+    end
+
+    test "enable_api_key/1 fails with a lock_version error on a stale copy" do
+      app = app_fixture()
+      key = api_key_fixture(app, %{"enabled" => false})
+      assert {:ok, _} = SignalingServices.rename_api_key(key, "first write")
+
+      assert {:error, changeset} = SignalingServices.enable_api_key(key)
+      assert %{lock_version: [_ | _]} = errors_on(changeset)
+    end
+
+    test "disable_api_key/1 disables a key" do
+      app = app_fixture()
+      key = api_key_fixture(app, %{"enabled" => true})
+
+      assert {:ok, %SignalingServiceAppApiKey{enabled: false}} =
+               SignalingServices.disable_api_key(key.id)
+    end
+
+    test "a deleted key frees the enabled slot" do
+      app = app_fixture()
+      key = api_key_fixture(app, %{"enabled" => true})
+      {:ok, _} = SignalingServices.delete_api_key(key)
+
+      assert {:ok, %SignalingServiceAppApiKey{enabled: true}} =
+               SignalingServices.create_api_key(%{
+                 "name" => "replacement",
+                 "api_key" => "saak_replacement",
+                 "signaling_service_app_id" => app.id
+               })
+    end
+
+    test "decrypt_api_key/1 round-trips the pasted secret" do
+      app = app_fixture()
+      key = api_key_fixture(app, %{"api_key" => "saak_round_trip"})
+
+      assert {:ok, "saak_round_trip"} = SignalingServices.decrypt_api_key(key)
+    end
+
+    test "change_api_key/2 returns a changeset" do
+      assert %Ecto.Changeset{data: %SignalingServiceAppApiKey{}} =
+               SignalingServices.change_api_key(%SignalingServiceAppApiKey{})
+    end
+  end
+
+  describe "has_enabled_api_key?/1" do
+    test "returns true for an enabled app holding an enabled key" do
+      app = enabled_app_fixture()
+      api_key_fixture(app)
+
+      assert SignalingServices.has_enabled_api_key?(app.id) == true
+    end
+
+    test "returns false when the app is disabled" do
+      app = app_fixture()
+      api_key_fixture(app)
+
+      assert SignalingServices.has_enabled_api_key?(app.id) == false
+    end
+
+    test "returns false when the key is disabled" do
+      app = enabled_app_fixture()
+      api_key_fixture(app, %{"enabled" => false})
+
+      assert SignalingServices.has_enabled_api_key?(app.id) == false
+    end
+  end
+
+  describe "self_credential/1" do
+    test "returns the channel's self app host and decrypted enabled key secret" do
+      app = app_fixture(%{"host" => "https://self.example.com"})
+      _key = api_key_fixture(app, %{"api_key" => "saak_self_secret"})
+      assert {:ok, app} = SignalingServices.mark_app_self(app)
+      assert {:ok, _} = SignalingServices.enable_app(app)
+
+      assert {:ok, "https://self.example.com", "saak_self_secret"} =
+               SignalingServices.self_credential("shared_link_conference")
+    end
+
+    test "returns {:error, :no_self_app} when no app on the channel is marked self" do
+      app = app_fixture(%{"channel_name" => "phone_call"})
+      api_key_fixture(app)
+      assert {:ok, app} = SignalingServices.mark_app_self(app)
+      assert {:ok, _} = SignalingServices.enable_app(app)
+
+      assert {:error, :no_self_app} =
+               SignalingServices.self_credential("shared_link_conference")
+    end
+
+    test "returns {:error, :no_self_app} when the channel's self app is disabled" do
+      app = app_fixture(%{"channel_name" => "phone_call"})
+      api_key_fixture(app)
+      assert {:ok, _marked} = SignalingServices.mark_app_self(app)
+
+      assert {:error, :no_self_app} = SignalingServices.self_credential("phone_call")
+    end
+
+    test "returns {:error, :no_enabled_api_key} when the self app has no enabled key" do
+      app = app_fixture(%{"channel_name" => "phone_call"})
+      _disabled = api_key_fixture(app, %{"enabled" => false})
+      assert {:ok, app} = SignalingServices.mark_app_self(app)
+      assert {:ok, _} = SignalingServices.enable_app(app)
+
+      assert {:error, :no_enabled_api_key} =
+               SignalingServices.self_credential("phone_call")
+    end
+
+    test "returns {:error, :no_enabled_api_key} when the self app has no key" do
+      app = app_fixture(%{"channel_name" => "phone_call"})
+      assert {:ok, app} = SignalingServices.mark_app_self(app)
+      assert {:ok, _} = SignalingServices.enable_app(app)
+
+      assert {:error, :no_enabled_api_key} =
+               SignalingServices.self_credential("phone_call")
     end
   end
 end

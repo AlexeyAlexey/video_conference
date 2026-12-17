@@ -360,4 +360,19 @@ defmodule VideoConferenceWeb.AdminPortal.SignalingServices.AppsLiveTest do
     refute has_element?(lv, "#self-marker-#{other.id}")
     assert has_element?(lv, "#self-marker-#{app.id}")
   end
+
+  test "each row has an actions menu with an API Keys item that navigates to that app's api keys page",
+       %{conn: conn} do
+    app = app_fixture()
+
+    {:ok, lv, _html} = live(conn, "/admin/signaling-service/apps")
+
+    assert has_element?(lv, "#app-actions-button-#{app.id}")
+    assert has_element?(lv, "#app-actions-menu-#{app.id}")
+
+    api_keys_path = "/admin/signaling-service/apps/api-keys?app_id=#{app.id}"
+
+    assert {:error, {:live_redirect, %{to: ^api_keys_path}}} =
+             lv |> element("#api-keys-app-#{app.id}") |> render_click()
+  end
 end
