@@ -40,6 +40,7 @@ defmodule VideoConferenceWeb.AdminPortal.Router do
       live "/stream-service/apps", StreamServiceAppsLive, :index
       live "/stream-service/apps/api-keys", StreamServiceApiKeysLive, :index
       live "/stream-service/apps/signing-keys", StreamServiceSigningKeysLive, :index
+      live "/signaling-service/apps", SignalingServices.AppsLive, :index
 
       # Mirror routes for LiveView URL resolution only, see the note below.
       live "/admin", DashboardLive, :index
@@ -50,6 +51,7 @@ defmodule VideoConferenceWeb.AdminPortal.Router do
       live "/admin/stream-service/apps", StreamServiceAppsLive, :index
       live "/admin/stream-service/apps/api-keys", StreamServiceApiKeysLive, :index
       live "/admin/stream-service/apps/signing-keys", StreamServiceSigningKeysLive, :index
+      live "/admin/signaling-service/apps", SignalingServices.AppsLive, :index
     end
   end
 

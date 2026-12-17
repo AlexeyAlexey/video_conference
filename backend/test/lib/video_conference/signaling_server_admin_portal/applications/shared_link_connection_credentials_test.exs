@@ -69,8 +69,10 @@ defmodule VideoConference.SignalingServerAdminPortal.Applications.SharedLinkConn
                )
 
       assert credentials.uri == "wss://" <> server.host <> "/socket"
+
       assert credentials.topic ==
                "shared_link_conference:" <> application.id <> "/link123"
+
       assert credentials.country_code == "de"
 
       assert {:ok, header} = Joken.peek_header(credentials.token)

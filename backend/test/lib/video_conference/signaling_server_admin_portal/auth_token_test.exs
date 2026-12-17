@@ -33,8 +33,10 @@ defmodule VideoConference.SignalingServerAdminPortal.AuthTokenTest do
 
       assert {:ok, claims} = AuthToken.verify_token(token, key)
       assert claims["topic_prefix"] == "shared_link_conference"
+
       assert claims["topic_postfix"] ==
                "01955e3a-7c1a-7b2e-9f4d-1a2b3c4d5e6f/link123"
+
       assert claims["shared_link_id"] == "link123"
       assert claims["participant_id"] == 7
       assert claims["application_id"] == "01955e3a-7c1a-7b2e-9f4d-1a2b3c4d5e6f"
