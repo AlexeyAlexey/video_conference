@@ -4,6 +4,9 @@ defmodule VideoConference.SignalingServicesFixtures do
   entities via the `VideoConference.AdminPortal.SignalingServices` context.
   """
 
+  import ExUnit.Callbacks
+  import Plug.Conn
+
   alias VideoConference.AdminPortal.SignalingServices
   alias VideoConference.AdminPortal.SignalingServices.SignalingServiceApp
   alias VideoConference.AdminPortal.SignalingServices.SignalingServiceAppApiKey
@@ -56,5 +59,59 @@ defmodule VideoConference.SignalingServicesFixtures do
       |> SignalingServices.create_api_key()
 
     api_key
+  end
+
+  @doc """
+  Registers a self `shared_link_conference` signaling service app with an
+  enabled API key — the credential resolved for remote signaling service
+  calls. Returns the app.
+  """
+  def self_app_fixture do
+    app = enabled_app_fixture(%{"host" => "https://self.example.com"})
+    api_key_fixture(app, %{"api_key" => "saak_self_secret"})
+    {:ok, _} = SignalingServices.mark_app_self(app)
+    app
+  end
+
+  @doc """
+  Stubs the remote signaling service REST API: `plug` is a `Req` plug
+  receiving each request `conn`.
+  """
+  def stub_remote(plug) do
+    Application.put_env(:video_conference, :signaling_service_rest_api, plug: plug)
+
+    on_exit(fn ->
+      Application.delete_env(:video_conference, :signaling_service_rest_api)
+    end)
+  end
+
+  @doc """
+  Stubs the remote shared-link-connection-credentials endpoint.
+  `responder` receives the decoded request body and returns
+  `{status, body}`; the request is reported to the test process as
+  `{:remote_request, detail}`.
+  """
+  def stub_shared_link_credentials(responder) do
+    stub_remote(fn conn ->
+      {:ok, raw_body, conn} = read_body(conn)
+      body = Jason.decode!(raw_body)
+
+      send(
+        self(),
+        {:remote_request,
+         %{
+           method: conn.method,
+           request_path: conn.request_path,
+           x_api_key: get_req_header(conn, "x-api-key"),
+           body: body
+         }}
+      )
+
+      {status, resp_body} = responder.(body)
+
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(status, resp_body)
+    end)
   end
 end

@@ -1,61 +1,136 @@
 defmodule VideoConference.Signaling.SharedLink.ConnectionCredentialsTest do
   use VideoConference.DataCase
 
-  alias VideoConference.AdminPortal.StreamService
-  alias VideoConference.Signaling.AuthTokenTestHelper
+  import VideoConference.SignalingServicesFixtures
+
+  alias VideoConference.AdminPortal.SignalingServices
   alias VideoConference.Signaling.SharedLink
 
+  defp credentials_response(country_code \\ "gb") do
+    {200,
+     Jason.encode!(%{
+       uri: "wss://signaling.example.com/socket",
+       topic: "shared_link_conference:app-id/link123",
+       token: "the-join-jwt",
+       country_code: country_code
+     })}
+  end
+
   describe "connection_credentials/1" do
-    test "returns signaling_server_opts with the socket uri, topic, and join token" do
+    test "returns signaling_server_opts resolved through the self app credential" do
+      _self_app = self_app_fixture()
+      stub_shared_link_credentials(fn _body -> credentials_response() end)
+
       assert {:ok,
               %{
                 "signaling_server_opts" => %{
-                  "uri" => uri,
-                  "topic" => topic,
-                  "token" => token
+                  "uri" => "wss://signaling.example.com/socket",
+                  "topic" => "shared_link_conference:app-id/link123",
+                  "token" => "the-join-jwt"
                 }
               }} =
-               SharedLink.connection_credentials(link_id: "link123", participant_id: 42)
+               SharedLink.connection_credentials(
+                 link_id: "link123",
+                 participant_id: 42,
+                 country_code: "gb"
+               )
 
-      parsed = URI.parse(uri)
-      assert parsed.scheme == "ws"
-      assert parsed.host == "127.0.0.1"
-      assert parsed.port == 4100
-      assert parsed.path == "/socket"
+      assert_received {:remote_request, request}
+      assert request.method == "POST"
 
-      assert topic == "shared_link_conference:link123"
+      assert request.request_path ==
+               "/signaling-server-admin/api/application/shared-link-connection-credentials"
 
-      assert {:ok, claims} = AuthTokenTestHelper.verify_token(token)
-      assert claims["topic_prefix"] == "shared_link_conference:"
-      assert claims["shared_link_id"] == "link123"
-      assert claims["participant_id"] == 42
-      assert is_number(claims["exp"]) and claims["exp"] > Joken.current_time()
+      assert request.x_api_key == ["saak_self_secret"]
+
+      assert request.body == %{
+               "country_code" => "gb",
+               "shared_link_id" => "link123",
+               "participant_id" => 42
+             }
     end
 
-    test "returns {:error, :service_unavailable} when the url is not configured" do
-      {_public_pem, private_pem} = StreamService.generate_key_pair("RS256")
+    test "returns {:error, detail} when the remote resolution answers 422" do
+      _self_app = self_app_fixture()
 
-      AuthTokenTestHelper.stub_signaling_config(private_key: private_pem)
+      stub_shared_link_credentials(fn _body ->
+        {422,
+         ~s|{"errors":{"detail":"No signaling server available in \\"us\\"","country_code":"us"}}|}
+      end)
 
-      assert {:error, :service_unavailable} =
-               SharedLink.connection_credentials(link_id: "link123", participant_id: 42)
+      assert {:error, ~s|No signaling server available in "us"|} =
+               SharedLink.connection_credentials(
+                 link_id: "link123",
+                 participant_id: 42,
+                 country_code: "us"
+               )
     end
 
-    test "returns {:error, :service_unavailable} when the private key is not configured" do
-      AuthTokenTestHelper.stub_signaling_config(url: "ws://127.0.0.1:4100/socket")
-
+    test "returns {:error, :service_unavailable} when no self app is configured" do
       assert {:error, :service_unavailable} =
-               SharedLink.connection_credentials(link_id: "link123", participant_id: 42)
+               SharedLink.connection_credentials(
+                 link_id: "link123",
+                 participant_id: 42,
+                 country_code: "any"
+               )
     end
 
-    test "returns {:error, :service_unavailable} when the private key is not a usable key" do
-      AuthTokenTestHelper.stub_signaling_config(
-        url: "ws://127.0.0.1:4100/socket",
-        private_key: "not-a-pem"
-      )
+    test "returns {:error, :service_unavailable} when the self app has no enabled key" do
+      app = enabled_app_fixture()
+      api_key_fixture(app, %{"enabled" => false})
+      {:ok, _} = SignalingServices.mark_app_self(app)
 
       assert {:error, :service_unavailable} =
-               SharedLink.connection_credentials(link_id: "link123", participant_id: 42)
+               SharedLink.connection_credentials(
+                 link_id: "link123",
+                 participant_id: 42,
+                 country_code: "any"
+               )
+    end
+
+    test "returns {:error, :service_unavailable} on remote failures" do
+      _self_app = self_app_fixture()
+
+      for status <- [400, 401, 500] do
+        stub_shared_link_credentials(fn _body ->
+          {status, ~s|{"errors":{"detail":"boom"}}|}
+        end)
+
+        assert {:error, :service_unavailable} =
+                 SharedLink.connection_credentials(
+                   link_id: "link123",
+                   participant_id: 42,
+                   country_code: "any"
+                 )
+      end
+    end
+
+    test "returns {:error, :service_unavailable} on a malformed success response" do
+      _self_app = self_app_fixture()
+
+      stub_shared_link_credentials(fn _body ->
+        {200, ~s|{"country_code":"gb"}|}
+      end)
+
+      assert {:error, :service_unavailable} =
+               SharedLink.connection_credentials(
+                 link_id: "link123",
+                 participant_id: 42,
+                 country_code: "gb"
+               )
+    end
+
+    test "returns {:error, :service_unavailable} on transport failures" do
+      app = enabled_app_fixture(%{"host" => "http://127.0.0.1:1"})
+      api_key_fixture(app)
+      {:ok, _} = SignalingServices.mark_app_self(app)
+
+      assert {:error, :service_unavailable} =
+               SharedLink.connection_credentials(
+                 link_id: "link123",
+                 participant_id: 42,
+                 country_code: "any"
+               )
     end
   end
 end

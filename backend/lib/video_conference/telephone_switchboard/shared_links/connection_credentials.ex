@@ -55,7 +55,8 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
          {:ok, signaling_credentials} <-
            Signaling.SharedLink.connection_credentials(
              link_id: link_id,
-             participant_id: participant_id
+             participant_id: participant_id,
+             country_code: link_country(shared_link)
            ) do
       {:ok,
        credentials

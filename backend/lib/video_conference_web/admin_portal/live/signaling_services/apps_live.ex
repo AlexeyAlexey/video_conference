@@ -447,9 +447,7 @@ defmodule VideoConferenceWeb.AdminPortal.SignalingServices.AppsLive do
                           type="button"
                           id={"api-keys-app-#{app.id}"}
                           phx-click={
-                            JS.navigate(
-                              "/admin/signaling-service/apps/api-keys?app_id=#{app.id}"
-                            )
+                            JS.navigate("/admin/signaling-service/apps/api-keys?app_id=#{app.id}")
                           }
                           popovertarget={"app-actions-menu-#{app.id}"}
                           popovertargetaction="hide"

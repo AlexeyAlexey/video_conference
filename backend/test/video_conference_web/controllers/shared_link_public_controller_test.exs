@@ -15,7 +15,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
     ]
 
   alias VideoConference.AdminPortal.StreamService
-  alias VideoConference.Signaling
+  alias VideoConference.SignalingServicesFixtures
   alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
 
   setup %{conn: conn} do
@@ -97,6 +97,23 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
      )}
   end
 
+  # Registers the self signaling service app and stubs the remote
+  # shared-link-connection-credentials endpoint with a canned success
+  # echoing the request's shared_link_id and country_code.
+  defp stub_signaling_self_app do
+    SignalingServicesFixtures.self_app_fixture()
+
+    SignalingServicesFixtures.stub_shared_link_credentials(fn body ->
+      {200,
+       Jason.encode!(%{
+         uri: "ws://signaling.example.com/socket",
+         topic: "shared_link_conference:app-id/#{body["shared_link_id"]}",
+         token: "the-join-jwt",
+         country_code: body["country_code"]
+       })}
+    end)
+  end
+
   describe "GET /conference/public/shared_link/info/:link_id" do
     test "returns shared link info when authenticated and link exists", %{
       conn: conn,
@@ -165,6 +182,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       conn =
         post(
@@ -202,6 +220,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       conn =
         post(
@@ -242,6 +261,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       conn =
         post(
@@ -255,25 +275,27 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
       assert %{
                "uri" => uri,
                "topic" => topic,
-               "token" => token
+               "token" => "the-join-jwt"
              } = response["signaling_server_opts"]
 
-      assert uri =~ ~r/^ws:\/\/.*$/
-      assert topic == "shared_link_conference:#{link_id}"
+      assert uri == "ws://signaling.example.com/socket"
+      assert topic == "shared_link_conference:app-id/#{link_id}"
 
-      assert {:ok,
-              %{
-                "topic_prefix" => "shared_link_conference:",
-                "shared_link_id" => ^link_id,
-                "participant_id" => participant_id,
-                "exp" => exp
-              }} = Signaling.AuthTokenTestHelper.verify_token(token)
+      assert_received {:remote_request, %{body: _} = signaling_request}
 
-      assert participant_id == response["participant_id"]
-      assert is_number(exp) and exp > Joken.current_time()
+      assert signaling_request.request_path =~
+               "/signaling-server-admin/api/application/shared-link-connection-credentials"
+
+      assert signaling_request.x_api_key == ["saak_self_secret"]
+
+      assert signaling_request.body == %{
+               "country_code" => "any",
+               "shared_link_id" => link_id,
+               "participant_id" => response["participant_id"]
+             }
     end
 
-    test "maps missing signaling config to 503", %{conn: conn, phone: phone} do
+    test "maps a missing self signaling app to 503", %{conn: conn, phone: phone} do
       shared_link =
         create_shared_link(%{
           phone_id: phone.id,
@@ -284,7 +306,6 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
-      Signaling.AuthTokenTestHelper.stub_signaling_config([])
 
       conn =
         post(
@@ -295,6 +316,37 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       assert json_response(conn, 503) == %{
                "errors" => %{"detail" => "Service Unavailable"}
+             }
+    end
+
+    test "maps a signaling remote 422 to 422", %{conn: conn, phone: phone} do
+      shared_link =
+        create_shared_link(%{
+          phone_id: phone.id,
+          name: "Test Link",
+          link_id: generate_shared_link_link_id(),
+          password_required: false
+        })
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      SignalingServicesFixtures.self_app_fixture()
+
+      SignalingServicesFixtures.stub_shared_link_credentials(fn _body ->
+        {422,
+         ~s|{"errors":{"detail":"No signaling server available in \\"any\\"","country_code":"any"}}|}
+      end)
+
+      conn =
+        post(
+          conn,
+          ~p"/conference/public/shared_link/conference_credentials/#{shared_link.link_id}",
+          %{}
+        )
+
+      assert json_response(conn, 422) == %{
+               "errors" => %{"detail" => ~s|No signaling server available in "any"|}
              }
     end
 
@@ -312,6 +364,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       conn =
         post(
@@ -332,6 +385,9 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
                %{"key" => "#{shared_link.link_id}/video", "country_code" => "any"},
                %{"key" => "#{shared_link.link_id}/event", "country_code" => "any"}
              ]
+
+      assert_received {:remote_request, %{body: _} = signaling_request}
+      assert signaling_request.body["country_code"] == "any"
     end
 
     test "builds each stream type's uri and cert_hash from its resolved entry", %{
@@ -366,6 +422,8 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
            end
          )}
       end)
+
+      stub_signaling_self_app()
 
       conn =
         post(
@@ -475,6 +533,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicControllerTest do
 
       {app, signing_key} = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       conn =
         post(

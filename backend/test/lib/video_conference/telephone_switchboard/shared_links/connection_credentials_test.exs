@@ -7,9 +7,26 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
-  alias VideoConference.Signaling
+  alias VideoConference.SignalingServicesFixtures
   alias VideoConference.TelephoneSwitchboard.AuthTokenTestHelper
   alias VideoConference.TelephoneSwitchboard.SharedLinks
+
+  # Registers the self signaling service app and stubs the remote
+  # shared-link-connection-credentials endpoint with a canned success
+  # echoing the request's shared_link_id and country_code.
+  defp stub_signaling_self_app do
+    SignalingServicesFixtures.self_app_fixture()
+
+    SignalingServicesFixtures.stub_shared_link_credentials(fn body ->
+      {200,
+       Jason.encode!(%{
+         uri: "wss://signaling.example.com/socket",
+         topic: "shared_link_conference:app-id/#{body["shared_link_id"]}",
+         token: "the-join-jwt",
+         country_code: body["country_code"]
+       })}
+    end)
+  end
 
   describe "connection_credentials/1" do
     test "returns connection credentials for shared link without password" do
@@ -26,6 +43,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       assert {:ok, result} =
                SharedLinks.connection_credentials(
@@ -56,6 +74,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       assert {:ok, result} =
                SharedLinks.connection_credentials(
@@ -88,6 +107,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       assert {:ok, _result} =
                SharedLinks.connection_credentials(
@@ -116,6 +136,14 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
                  }
                ]
              }
+
+      assert_received {:remote_request, signaling_request}
+
+      assert signaling_request.request_path =~
+               "/signaling-server-admin/api/application/shared-link-connection-credentials"
+
+      assert signaling_request.x_api_key == ["saak_self_secret"]
+      assert signaling_request.body["country_code"] == "any"
     end
 
     test "resolves connection info for the link's stored country" do
@@ -133,6 +161,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       assert {:ok, _result} =
                SharedLinks.connection_credentials(
@@ -150,6 +179,9 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
                  }
                ]
              }
+
+      assert_received {:remote_request, signaling_request}
+      assert signaling_request.body["country_code"] == "de"
     end
 
     test "maps each stream type's uri and cert_hash to its key's resolved entry" do
@@ -185,6 +217,8 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
          )}
       end)
 
+      stub_signaling_self_app()
+
       assert {:ok, result} =
                SharedLinks.connection_credentials(
                  link_id: shared_link.link_id,
@@ -218,6 +252,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       {_app, signing_key} = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       assert {:ok,
               %{
@@ -280,6 +315,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       {app, signing_key} = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       assert {:ok, result} =
                SharedLinks.connection_credentials(
@@ -294,7 +330,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
       end
     end
 
-    test "carries signaling_server_opts whose token shares the issued participant_id" do
+    test "carries the signaling_server_opts resolved through the self signaling app" do
       phone = create_phone_account(unique_phone())
 
       link_id = generate_shared_link_link_id()
@@ -310,6 +346,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
+      stub_signaling_self_app()
 
       assert {:ok,
               %{
@@ -325,25 +362,31 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
                  stream_types: ["video"]
                )
 
-      parsed = URI.parse(uri)
-      assert parsed.scheme == "ws"
-      assert parsed.path == "/socket"
-
-      assert topic == "shared_link_conference:#{link_id}"
-
-      assert {:ok,
-              %{
-                "topic_prefix" => "shared_link_conference:",
-                "shared_link_id" => ^link_id,
-                "participant_id" => ^participant_id,
-                "exp" => exp
-              }} = Signaling.AuthTokenTestHelper.verify_token(token)
-
+      assert uri == "wss://signaling.example.com/socket"
+      assert topic == "shared_link_conference:app-id/#{link_id}"
+      assert token == "the-join-jwt"
       assert is_integer(participant_id)
-      assert is_number(exp) and exp > Joken.current_time()
+
+      assert_received {:remote_request, stream_request}
+
+      assert stream_request.request_path =~
+               "/stream-server-admin/api/application/connection-info"
+
+      assert_received {:remote_request, signaling_request}
+
+      assert signaling_request.request_path =~
+               "/signaling-server-admin/api/application/shared-link-connection-credentials"
+
+      assert signaling_request.x_api_key == ["saak_self_secret"]
+
+      assert signaling_request.body == %{
+               "country_code" => "any",
+               "shared_link_id" => link_id,
+               "participant_id" => participant_id
+             }
     end
 
-    test "returns {:error, :service_unavailable} when signaling config is missing" do
+    test "returns {:error, :service_unavailable} when no self signaling app is configured" do
       phone = create_phone_account(unique_phone())
 
       attrs = %{
@@ -357,9 +400,37 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.ConnectionCredentials
 
       _self_app = self_app_fixture()
       stub_connection_info(&connection_info_response/1)
-      Signaling.AuthTokenTestHelper.stub_signaling_config([])
 
       assert {:error, :service_unavailable} =
+               SharedLinks.connection_credentials(
+                 link_id: shared_link.link_id,
+                 stream_types: ["video"]
+               )
+    end
+
+    test "returns {:error, detail} when the signaling resolution answers 422" do
+      phone = create_phone_account(unique_phone())
+
+      attrs = %{
+        "name" => "Test Link",
+        "link_id" => generate_shared_link_link_id(),
+        "phone_id" => phone.id,
+        "password_required" => false
+      }
+
+      shared_link = create_shared_link(attrs)
+
+      _self_app = self_app_fixture()
+      stub_connection_info(&connection_info_response/1)
+
+      SignalingServicesFixtures.self_app_fixture()
+
+      SignalingServicesFixtures.stub_shared_link_credentials(fn _body ->
+        {422,
+         ~s|{"errors":{"detail":"No signaling server available in \\"any\\"","country_code":"any"}}|}
+      end)
+
+      assert {:error, ~s|No signaling server available in "any"|} =
                SharedLinks.connection_credentials(
                  link_id: shared_link.link_id,
                  stream_types: ["video"]
