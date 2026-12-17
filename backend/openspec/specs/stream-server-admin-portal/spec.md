@@ -113,12 +113,12 @@ Portal authentication SHALL be independent of the `/admin` admin portal: a sessi
 
 ### Requirement: Portal navigation
 
-Authenticated portal pages SHALL render a left sidebar with the portal's navigation: a link to the dashboard, a "Stream servers" item with an "API keys" sub-item, an "Applications" item with "API keys", "Stream server public keys", and "Stream servers" sub-items, the signed-in admin's email, a link to the settings page, and a log out action. The navigation bar SHALL show the portal brand and an icon button that collapses/expands the sidebar. The log out action SHALL work without client-side JavaScript (form POST with method override to the DELETE route).
+Authenticated portal pages SHALL render a left sidebar with the portal's navigation: a link to the dashboard, a "Stream servers" item with an "API keys" sub-item, a link to the signing keys page, an "Applications" item with "API keys", "Stream server public keys", and "Stream servers" sub-items, the signed-in admin's email, a link to the settings page, and a log out action. The navigation bar SHALL show the portal brand and an icon button that collapses/expands the sidebar. The log out action SHALL work without client-side JavaScript (form POST with method override to the DELETE route).
 
 #### Scenario: Navigating via the sidebar
 
 - **WHEN** an authenticated portal admin is on any portal page
-- **THEN** the sidebar shows a link to the dashboard, a "Stream servers" item with an "API keys" sub-item, an "Applications" item with "API keys", "Stream server public keys", and "Stream servers" sub-items, the admin's email, a link to the settings page, and a log out button
+- **THEN** the sidebar shows a link to the dashboard, a "Stream servers" item with an "API keys" sub-item, a link to the signing keys page, an "Applications" item with "API keys", "Stream server public keys", and "Stream servers" sub-items, the admin's email, a link to the settings page, and a log out button
 
 #### Scenario: Navigating to settings
 
@@ -139,6 +139,11 @@ Authenticated portal pages SHALL render a left sidebar with the portal's navigat
 
 - **WHEN** an authenticated portal admin activates the "API keys" sub-item under "Stream servers" in the sidebar
 - **THEN** they are taken to the stream server API keys page
+
+#### Scenario: Navigating to signing keys
+
+- **WHEN** an authenticated portal admin activates the signing keys link in the sidebar
+- **THEN** they are taken to the signing keys page
 
 #### Scenario: Navigating to applications
 
