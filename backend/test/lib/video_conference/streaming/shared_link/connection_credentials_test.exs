@@ -4,7 +4,6 @@ defmodule VideoConference.Streaming.SharedLink.ConnectionCredentialsTest do
   import VideoConference.StreamServiceFixtures
 
   alias VideoConference.AdminPortal.StreamService
-  alias VideoConference.Streaming.AuthTokenTestHelper
   alias VideoConference.Streaming.SharedLink
 
   defp credentials_opts(opts \\ []) do
@@ -17,74 +16,91 @@ defmodule VideoConference.Streaming.SharedLink.ConnectionCredentialsTest do
   end
 
   describe "connection_credentials/1" do
-    test "returns per-type switchboard uris and cert hashes from the resolved entries" do
+    test "returns per-type switchboard uris and cert hashes from the returned entries" do
       _self_app = self_app_fixture()
-      stub_connection_info(&connection_info_response/1)
+
+      stub_connection_credentials(fn body -> connection_credentials_response(body["keys"]) end)
 
       assert {:ok, credentials} = SharedLink.connection_credentials(credentials_opts())
 
       for stream_type <- ["video", "audio"] do
-        uri = credentials["switchboard_#{stream_type}_uri"]
-        assert uri =~ "https://link123/#{stream_type}.stream.example.com/#{stream_type}"
-        assert uri =~ "auth_token="
+        assert credentials["switchboard_#{stream_type}_uri"] ==
+                 "https://#{stream_type}.stream.example.com?auth_token=tok-#{stream_type}"
+
         assert credentials["switchboard_#{stream_type}_server_cert_hash"] == "hash"
       end
     end
 
-    test "resolves one key per stream type pinned on the link_id" do
+    test "emits a nil cert_hash when a returned entry carries none" do
       _self_app = self_app_fixture()
-      stub_connection_info(&connection_info_response/1)
 
-      assert {:ok, _credentials} =
-               SharedLink.connection_credentials(
-                 credentials_opts(stream_types: ["video", "audio", "event"])
-               )
-
-      assert_received {:remote_request, request}
-      assert request.method == "POST"
-      assert request.request_path == "/stream-server-admin/api/application/connection-info"
-      assert request.x_api_key == ["aak_self_secret"]
-
-      assert request.body == %{
-               "keys" => [
-                 %{"key" => "link123/video", "country_code" => "gb"},
-                 %{"key" => "link123/audio", "country_code" => "gb"},
-                 %{"key" => "link123/event", "country_code" => "gb"}
-               ]
-             }
-    end
-
-    test "signs each stream type's auth token as a conference credential" do
-      {_app, signing_key} = self_app_fixture()
-      stub_connection_info(&connection_info_response/1)
+      stub_connection_credentials(fn body ->
+        connection_credentials_response(body["keys"], nil)
+      end)
 
       assert {:ok, credentials} =
                SharedLink.connection_credentials(credentials_opts(stream_types: ["video"]))
 
-      assert {:ok,
-              %{
-                "room_id" => "conference/video/link123",
-                "participant_id" => 42,
-                "stream_type" => "video",
-                "custom_params" => %{
-                  "connection_type" => "conference",
-                  "stream_type" => "video"
-                }
-              }} =
-               AuthTokenTestHelper.parse_and_decode_token_from_uri(
-                 credentials["switchboard_video_uri"],
-                 %{public_key: signing_key.public_key, algorithm: signing_key.algorithm}
-               )
+      assert credentials["switchboard_video_server_cert_hash"] == nil
     end
 
-    test "returns {:error, :service_unavailable} when a resolved entry is missing" do
+    test "sends one keys entry per stream type pinned on conference/<type>/<link_id>" do
       _self_app = self_app_fixture()
 
-      stub_connection_info(fn keys ->
+      stub_connection_credentials(fn body -> connection_credentials_response(body["keys"]) end)
+
+      assert {:ok, _credentials} = SharedLink.connection_credentials(credentials_opts())
+
+      assert_received {:remote_request, request}
+      assert request.method == "POST"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/connection-credentials"
+
+      assert request.x_api_key == ["aak_self_secret"]
+
+      assert request.body == %{
+               "participant_id" => 42,
+               "keys" => [
+                 %{
+                   "key" => "conference/video/link123",
+                   "country_code" => "gb",
+                   "stream_type" => "video"
+                 },
+                 %{
+                   "key" => "conference/audio/link123",
+                   "country_code" => "gb",
+                   "stream_type" => "audio"
+                 }
+               ]
+             }
+    end
+
+    test "returns {:error, :service_unavailable} when a returned entry is missing" do
+      _self_app = self_app_fixture()
+
+      stub_connection_credentials(fn body ->
+        keys = for key <- body["keys"], key["stream_type"] == "video", do: key
+        connection_credentials_response(keys)
+      end)
+
+      assert {:error, :service_unavailable} =
+               SharedLink.connection_credentials(credentials_opts())
+    end
+
+    test "returns {:error, :service_unavailable} when a returned entry carries no uri" do
+      _self_app = self_app_fixture()
+
+      stub_connection_credentials(fn body ->
         {200,
          Jason.encode!(
-           for key <- keys, key["key"] == "link123/video" do
-             %{"key" => key["key"], "country_code" => key["country_code"], "url" => "https://x"}
+           for key <- body["keys"] do
+             %{
+               "key" => key["key"],
+               "country_code" => key["country_code"],
+               "stream_type" => key["stream_type"],
+               "token" => "tok"
+             }
            end
          )}
       end)
@@ -96,7 +112,7 @@ defmodule VideoConference.Streaming.SharedLink.ConnectionCredentialsTest do
     test "returns {:error, detail} when the remote resolution answers 422" do
       _self_app = self_app_fixture()
 
-      stub_connection_info(fn _keys ->
+      stub_connection_credentials(fn _body ->
         {422, ~s|{"errors":{"detail":"No stream server available in \\"gb\\""}}|}
       end)
 
@@ -108,7 +124,7 @@ defmodule VideoConference.Streaming.SharedLink.ConnectionCredentialsTest do
       _self_app = self_app_fixture()
 
       for status <- [400, 401, 500, 503] do
-        stub_connection_info(fn _keys ->
+        stub_connection_credentials(fn _body ->
           {status, ~s|{"errors":{"detail":"boom"}}|}
         end)
 
@@ -122,11 +138,19 @@ defmodule VideoConference.Streaming.SharedLink.ConnectionCredentialsTest do
                SharedLink.connection_credentials(credentials_opts())
     end
 
+    test "returns {:error, :service_unavailable} when the self app has no enabled key" do
+      app = enabled_app_fixture()
+      api_key_fixture(app, %{"enabled" => false})
+      {:ok, _} = StreamService.mark_app_self(app)
+
+      assert {:error, :service_unavailable} =
+               SharedLink.connection_credentials(credentials_opts())
+    end
+
     test "returns {:error, :service_unavailable} on transport failures" do
       app = enabled_app_fixture(%{"host" => "http://127.0.0.1:1"})
       api_key_fixture(app)
       {:ok, _} = StreamService.mark_app_self(app)
-      real_signing_key_fixture(app)
 
       assert {:error, :service_unavailable} =
                SharedLink.connection_credentials(credentials_opts())

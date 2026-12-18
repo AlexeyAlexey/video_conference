@@ -4,34 +4,6 @@ defmodule VideoConference.Streaming.ConnectionCredentials do
   alias VideoConference.Streaming.AuthToken
 
   def for(
-        connection_type: "conference" = connection_type,
-        stream_type: stream_type,
-        conference_id: conference_id,
-        participant_id: participant_id,
-        uri: uri,
-        cert_hash: cert_hash,
-        signing_parameters: signing_parameters
-      )
-      when stream_type in @stream_type and is_integer(participant_id) and is_binary(uri) do
-    token_params = %{
-      room_id: "#{connection_type}/#{stream_type}/#{conference_id}",
-      participant_id: participant_id,
-      stream_type: stream_type,
-      custom_params: %{
-        "connection_type" => connection_type,
-        "stream_type" => stream_type
-      }
-    }
-
-    {:ok,
-     %{
-       "switchboard_#{stream_type}_uri" =>
-         "#{uri}/#{stream_type}?auth_token=#{switchboard_auth_token(token_params, signing_parameters)}",
-       "switchboard_#{stream_type}_server_cert_hash" => cert_hash
-     }}
-  end
-
-  def for(
         connection_type: "phone_call" = connection_type,
         stream_type: stream_type,
         from_host_id: from_host_id,
@@ -74,19 +46,6 @@ defmodule VideoConference.Streaming.ConnectionCredentials do
          "#{uri}/#{stream_type}?auth_token=#{switchboard_auth_token(token_params, signing_parameters)}",
        "switchboard_#{stream_type}_server_cert_hash" => cert_hash
      }}
-  end
-
-  def for(
-        connection_type: _connection_type,
-        stream_type: stream_type,
-        conference_id: _conference_id,
-        participant_id: _participant_id,
-        uri: _uri,
-        cert_hash: _cert_hash,
-        signing_parameters: _signing_parameters
-      )
-      when stream_type not in @stream_type do
-    {:error, "stream_type_format_is_wrong"}
   end
 
   defp switchboard_auth_token(

@@ -20,7 +20,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicController do
     TelephoneSwitchboard.connection_credentials(
       shared_link_id: link_id,
       password: password,
-      stream_types: ["audio", "video", "event"]
+      stream_types: ["audio", "video"]
     )
     |> case do
       {:ok, credentials} ->
@@ -34,7 +34,7 @@ defmodule VideoConferenceWeb.SharedLinkPublicController do
   def conference_credentials(conn, %{"link_id" => link_id}) do
     TelephoneSwitchboard.connection_credentials(
       shared_link_id: link_id,
-      stream_types: ["audio", "video", "event"]
+      stream_types: ["audio", "video"]
     )
     |> case do
       {:ok, credentials} ->

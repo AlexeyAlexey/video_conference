@@ -100,6 +100,55 @@ defmodule VideoConference.AdminPortal.StreamService.RestAPITest do
            }
   end
 
+  test "connection_credentials/3 posts the params as a JSON body" do
+    stub(
+      &echo_json_conn(
+        &1,
+        200,
+        ~s|[{"key":"conference/video/link123","country_code":"us","stream_type":"video","uri":"https://s.example.com?auth_token=t","token":"t"}]|
+      )
+    )
+
+    params = %{
+      keys: [
+        %{key: "conference/video/link123", country_code: "us", stream_type: "video"},
+        %{key: "conference/audio/link123", country_code: "us", stream_type: "audio"}
+      ],
+      participant_id: 42
+    }
+
+    assert {:ok, [%{"stream_type" => "video"} | _]} =
+             RestAPI.connection_credentials(
+               "https://stream.example.com",
+               "aak_secret_value",
+               params
+             )
+
+    assert_received {:request, request}
+    assert request.method == "POST"
+
+    assert request.request_path ==
+             "/stream-server-admin/api/application/connection-credentials"
+
+    assert request.x_api_key == ["aak_secret_value"]
+
+    assert request.body == %{
+             "keys" => [
+               %{
+                 "key" => "conference/video/link123",
+                 "country_code" => "us",
+                 "stream_type" => "video"
+               },
+               %{
+                 "key" => "conference/audio/link123",
+                 "country_code" => "us",
+                 "stream_type" => "audio"
+               }
+             ],
+             "participant_id" => 42
+           }
+  end
+
   test "maps error statuses to {:error, status, body} without raising" do
     for {status, body} <- [
           {400, ~s|{"errors":{"detail":"Bad Request"}}|},
@@ -113,7 +162,21 @@ defmodule VideoConference.AdminPortal.StreamService.RestAPITest do
 
       assert {:error, ^status, %{"errors" => _}} =
                RestAPI.connection_info("https://stream.example.com", "aak_secret_value", ["us"])
+
+      assert {:error, ^status, %{"errors" => _}} =
+               RestAPI.connection_credentials("https://stream.example.com", "aak_secret_value", %{
+                 keys: [],
+                 participant_id: 1
+               })
     end
+  end
+
+  test "connection_credentials/3 returns {:error, exception} on transport failures" do
+    assert {:error, %Req.TransportError{}} =
+             RestAPI.connection_credentials("http://127.0.0.1:1", "aak_secret_value", %{
+               keys: [],
+               participant_id: 1
+             })
   end
 
   describe "public-keys endpoints" do

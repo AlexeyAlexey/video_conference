@@ -45,6 +45,22 @@ defmodule VideoConference.AdminPortal.StreamService.RestAPI do
   end
 
   @doc """
+  Calls the remote `connection-credentials` endpoint with `params`
+  sent as a JSON body (`%{keys: keys, participant_id: participant_id}`
+  — `keys` a list of `%{key, country_code, stream_type}` entries),
+  returning the JSON array of `%{key, country_code, stream_type, uri,
+  cert_hash?, token}` entries.
+
+  See `available_countries/2` for the `host` and `api_key` arguments.
+  """
+  @spec connection_credentials(String.t(), String.t(), map()) ::
+          {:ok, term()} | {:error, term()} | {:error, pos_integer(), term()}
+  def connection_credentials(host, api_key, params)
+      when is_binary(api_key) and is_map(params) do
+    post(host, api_key, "#{@base_path}/connection-credentials", params)
+  end
+
+  @doc """
   Calls the remote `public-keys/add` endpoint with `params` sent as a
   JSON body (`public_key`, `algorithm`, `enabled`, `external_id`,
   optional `name`/`description`), returning the response body carrying

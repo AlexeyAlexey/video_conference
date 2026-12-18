@@ -151,6 +151,59 @@ defmodule VideoConference.StreamServiceFixtures do
   end
 
   @doc """
+  Stubs the remote connection-credentials endpoint. `responder`
+  receives the decoded request body and returns `{status, body}`; the
+  request is reported to the test process as `{:remote_request,
+  detail}`.
+  """
+  def stub_connection_credentials(responder) do
+    stub_remote(fn conn ->
+      {:ok, raw_body, conn} = read_body(conn)
+      body = Jason.decode!(raw_body)
+
+      send(
+        self(),
+        {:remote_request,
+         %{
+           method: conn.method,
+           request_path: conn.request_path,
+           x_api_key: get_req_header(conn, "x-api-key"),
+           body: body
+         }}
+      )
+
+      {status, resp_body} = responder.(body)
+
+      conn
+      |> put_resp_content_type("application/json")
+      |> send_resp(status, resp_body)
+    end)
+  end
+
+  @doc """
+  Answers one credential entry per requested connection-credentials
+  key — `uri` names a per-stream-type server with the token embedded
+  in its `auth_token` param, so tests can assert the verbatim
+  per-type mapping.
+  """
+  def connection_credentials_response(keys, cert_hash \\ "hash") do
+    {200,
+     Jason.encode!(
+       for key <- keys do
+         %{
+           "key" => key["key"],
+           "country_code" => key["country_code"],
+           "stream_type" => key["stream_type"],
+           "uri" =>
+             "https://#{key["stream_type"]}.stream.example.com?auth_token=tok-#{key["stream_type"]}",
+           "token" => "tok-#{key["stream_type"]}",
+           "cert_hash" => cert_hash
+         }
+       end
+     )}
+  end
+
+  @doc """
   Answers one resolved entry per requested key — `url` names a
   per-key server so tests can assert per-type mapping.
   """

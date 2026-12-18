@@ -70,24 +70,24 @@ defmodule VideoConference.Streaming.PhoneCall.ConnectionCredentials do
 
       case entries_by_key[key] do
         %{"url" => url} = entry when is_binary(url) ->
-          case ConnectionCredentials.for(
-                 connection_type: "phone_call",
-                 stream_type: type,
-                 from_host_id: from_host_id,
-                 from: from,
-                 to_host_id: to_host_id,
-                 to: to,
-                 phone_call_id: phone_call_id,
-                 called_at: called_at,
-                 direction: direction,
-                 host: "local",
-                 uri: url,
-                 cert_hash: entry["cert_hash"],
-                 signing_parameters: signing_parameters
-               ) do
-            {:ok, cred} -> {:cont, {:ok, Map.merge(acc, cred)}}
-            {:error, error} -> {:halt, {:error, error}}
-          end
+          {:ok, cred} =
+            ConnectionCredentials.for(
+              connection_type: "phone_call",
+              stream_type: type,
+              from_host_id: from_host_id,
+              from: from,
+              to_host_id: to_host_id,
+              to: to,
+              phone_call_id: phone_call_id,
+              called_at: called_at,
+              direction: direction,
+              host: "local",
+              uri: url,
+              cert_hash: entry["cert_hash"],
+              signing_parameters: signing_parameters
+            )
+
+          {:cont, {:ok, Map.merge(acc, cred)}}
 
         entry ->
           Logger.error(
