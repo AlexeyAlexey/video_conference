@@ -53,6 +53,32 @@ defmodule VideoConference.StreamServerAdminPortal.SigningKeysTest do
     end
   end
 
+  describe "get_enabled_signing_key/1" do
+    test "returns the enabled key" do
+      key = signing_key_fixture()
+
+      assert {:ok, %SigningKey{} = fetched} = SigningKeys.get_enabled_signing_key(key.id)
+      assert fetched.id == key.id
+    end
+
+    test "returns :not_found for an unknown id" do
+      assert SigningKeys.get_enabled_signing_key(Ecto.UUID.generate()) ==
+               {:error, :not_found}
+    end
+
+    test "returns :not_found for a disabled key" do
+      {:ok, key} = SigningKeys.disable_signing_key(signing_key_fixture())
+
+      assert SigningKeys.get_enabled_signing_key(key.id) == {:error, :not_found}
+    end
+
+    test "returns :not_found for a deleted key" do
+      {:ok, key} = SigningKeys.delete_signing_key(signing_key_fixture())
+
+      assert SigningKeys.get_enabled_signing_key(key.id) == {:error, :not_found}
+    end
+  end
+
   describe "create_signing_key/1" do
     test "registers a pasted pair, storing only encrypted private key" do
       attrs = paste_attrs(%{"name" => "prod"})

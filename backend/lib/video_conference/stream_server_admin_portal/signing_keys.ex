@@ -39,6 +39,22 @@ defmodule VideoConference.StreamServerAdminPortal.SigningKeys do
   end
 
   @doc """
+  Gets an enabled, non-deleted signing key by id.
+
+  Returns `{:error, :not_found}` when the key does not exist, is
+  disabled, or is deleted — the caller cannot distinguish these cases.
+  """
+  def get_enabled_signing_key(id) do
+    case Repo.one(
+           from k in SigningKey,
+             where: k.id == ^id and k.enabled and is_nil(k.deleted_at)
+         ) do
+      nil -> {:error, :not_found}
+      key -> {:ok, key}
+    end
+  end
+
+  @doc """
   Registers a pasted signing key pair. `attrs` carries `name`,
   `algorithm`, `public_key`, `private_key` (plaintext — encrypted
   before it is stored), and `enabled`. The pair is validated before

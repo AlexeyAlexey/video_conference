@@ -108,7 +108,7 @@ Unlike the `/admin` portal, it uses its **own database**: `VideoConference.Strea
 
 | Endpoint | Credential | Purpose |
 |----------|------------|---------|
-| `GET /stream-server-admin/api/stream-server/public-key?application_id=&public_key_id=` | `ssak_` | Fetch an application's public key material; the calling server must be assigned to the application |
+| `GET /stream-server-admin/api/stream-server/public-key?public_key_id=` | `ssak_` | Fetch an enabled signing key's public material by its record id (the JWT `kid`); any `ssak_` credential may fetch any key |
 | `POST /stream-server-admin/api/application/connection-info` | `aak_` | Resolve `{"keys": [{"key", "country_code"}]}` (1–4 entries, non-empty keys, alpha-2 country codes) to stream server connection info (`url`, `cert_hash`) for the calling application — each key rendezvous-selects a server from that entry's country pool |
 | `GET /stream-server-admin/api/application/available-countries` | `aak_` | List `{"country_code": "..."}` entries for country codes that have an assigned stream server |
 
