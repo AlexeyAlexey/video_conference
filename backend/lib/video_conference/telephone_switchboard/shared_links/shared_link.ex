@@ -21,7 +21,8 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink do
   def changeset(%__MODULE__{} = shared_link, attrs, opts \\ []) do
     shared_link
     |> cast(attrs, [:phone_id, :name, :link_id, :country, :password_required, :password])
-    |> validate_required([:phone_id])
+    |> validate_required([:phone_id, :link_id])
+    |> validate_link_id()
     |> validate_inclusion(:country, Countries.codes())
     |> validate_password(opts)
   end
@@ -30,6 +31,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink do
     shared_link
     |> cast(attrs, [:phone_id, :name, :link_id, :country, :password_required, :password])
     |> validate_required([:phone_id, :name, :link_id, :password_required])
+    |> validate_link_id()
     |> validate_inclusion(:country, Countries.codes())
     |> validate_password(opts)
   end
@@ -60,6 +62,12 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink do
   def disable_password_changeset(%__MODULE__{} = shared_link, attrs, _opts \\ []) do
     shared_link
     |> cast(attrs, [:password_required, :hashed_password])
+  end
+
+  defp validate_link_id(changeset) do
+    changeset
+    |> validate_length(:link_id, min: 1, max: 22)
+    |> unique_constraint(:link_id)
   end
 
   defp validate_password(changset, opts) do

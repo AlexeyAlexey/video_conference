@@ -136,6 +136,7 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinksTest do
 
       assert shared_link.name == "Test Link"
       assert is_binary(shared_link.link_id)
+      assert shared_link.link_id =~ ~r/^[A-Za-z0-9_-]{22}$/
       refute shared_link.password_required
       refute shared_link.hashed_password
     end
@@ -164,6 +165,71 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinksTest do
       {:ok, link2} = SharedLinks.generate(scope, %{"name" => "Link 2"})
 
       refute link1.link_id == link2.link_id
+    end
+  end
+
+  describe "insert_with_link_id_retry/2" do
+    test "retries with a fresh link_id after a uniqueness violation" do
+      phone = create_phone_account(unique_phone())
+
+      existing =
+        create_shared_link(%{
+          "name" => "Taken Link",
+          "link_id" => generate_shared_link_link_id(),
+          "phone_id" => phone.id,
+          "password_required" => false
+        })
+
+      attempts = :counters.new(1, [])
+
+      changeset_fun = fn ->
+        :counters.add(attempts, 1, 1)
+
+        link_id =
+          if :counters.get(attempts, 1) == 1,
+            do: existing.link_id,
+            else: generate_shared_link_link_id()
+
+        SharedLink.generate_changeset(%SharedLink{}, %{
+          "phone_id" => phone.id,
+          "name" => "New Link",
+          "link_id" => link_id,
+          "password_required" => false
+        })
+      end
+
+      assert {:ok, shared_link} = SharedLinks.insert_with_link_id_retry(changeset_fun)
+      assert shared_link.link_id != existing.link_id
+      assert :counters.get(attempts, 1) == 2
+    end
+
+    test "propagates the changeset error after exhausting attempts" do
+      phone = create_phone_account(unique_phone())
+
+      existing =
+        create_shared_link(%{
+          "name" => "Taken Link",
+          "link_id" => generate_shared_link_link_id(),
+          "phone_id" => phone.id,
+          "password_required" => false
+        })
+
+      attempts = :counters.new(1, [])
+
+      changeset_fun = fn ->
+        :counters.add(attempts, 1, 1)
+
+        SharedLink.generate_changeset(%SharedLink{}, %{
+          "phone_id" => phone.id,
+          "name" => "New Link",
+          "link_id" => existing.link_id,
+          "password_required" => false
+        })
+      end
+
+      assert {:error, changeset} = SharedLinks.insert_with_link_id_retry(changeset_fun)
+      assert %{link_id: ["has already been taken"]} = errors_on(changeset)
+      assert :counters.get(attempts, 1) == 3
     end
   end
 

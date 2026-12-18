@@ -1,6 +1,7 @@
 defmodule VideoConference.TelephoneSwitchboard.SharedLinks do
   import Ecto.Query, warn: false
 
+  alias VideoConference.Nanoid
   alias VideoConference.Repo
 
   alias VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink
@@ -47,40 +48,42 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks do
     Repo.all(from s in SharedLink, where: s.phone_id == ^phone_id, order_by: s.name)
   end
 
-  def generate(%Scope{phone: %Phone{id: phone_id}} = scope, %{
+  def generate(%Scope{phone: %Phone{id: phone_id}}, %{
         "name" => name,
         "password" => password
       }) do
     password_required = true
 
-    %SharedLink{}
-    |> SharedLink.generate_changeset(
-      %{
-        "phone_id" => phone_id,
-        "name" => name,
-        "link_id" => generate_link_id(scope),
-        "password" => password,
-        "password_required" => password_required
-      },
-      password_required: password_required
-    )
-    |> Repo.insert()
+    insert_with_link_id_retry(fn ->
+      %SharedLink{}
+      |> SharedLink.generate_changeset(
+        %{
+          "phone_id" => phone_id,
+          "name" => name,
+          "link_id" => Nanoid.generate(),
+          "password" => password,
+          "password_required" => password_required
+        },
+        password_required: password_required
+      )
+    end)
   end
 
-  def generate(%Scope{phone: %Phone{id: phone_id}} = scope, %{"name" => name}) do
+  def generate(%Scope{phone: %Phone{id: phone_id}}, %{"name" => name}) do
     password_required = false
 
-    %SharedLink{}
-    |> SharedLink.generate_changeset(
-      %{
-        "phone_id" => phone_id,
-        "name" => name,
-        "link_id" => generate_link_id(scope),
-        "password_required" => password_required
-      },
-      password_required: password_required
-    )
-    |> Repo.insert()
+    insert_with_link_id_retry(fn ->
+      %SharedLink{}
+      |> SharedLink.generate_changeset(
+        %{
+          "phone_id" => phone_id,
+          "name" => name,
+          "link_id" => Nanoid.generate(),
+          "password_required" => password_required
+        },
+        password_required: password_required
+      )
+    end)
   end
 
   def rename(%Scope{phone: %Phone{}} = scope, %{
@@ -164,7 +167,25 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks do
     end
   end
 
-  defp generate_link_id(%Scope{phone: %Phone{id: phone_id}}) do
-    :crypto.hash(:sha256, "#{phone_id}" <> Ecto.UUID.generate()) |> Base.encode16()
+  @doc false
+  def insert_with_link_id_retry(changeset_fun, attempts_left \\ 3) do
+    case Repo.insert(changeset_fun.()) do
+      {:error, %Ecto.Changeset{} = changeset} = error ->
+        if attempts_left > 1 and link_id_taken?(changeset) do
+          insert_with_link_id_retry(changeset_fun, attempts_left - 1)
+        else
+          error
+        end
+
+      result ->
+        result
+    end
+  end
+
+  defp link_id_taken?(%Ecto.Changeset{errors: errors}) do
+    Enum.any?(errors, fn
+      {:link_id, {_message, opts}} -> Keyword.get(opts, :constraint) == :unique
+      _ -> false
+    end)
   end
 end

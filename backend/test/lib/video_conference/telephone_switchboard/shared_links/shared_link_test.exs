@@ -4,7 +4,67 @@ defmodule VideoConference.TelephoneSwitchboard.SharedLinks.SharedLinkTest do
   import VideoConference.TelephoneSwitchboard.SharedLinksFixtures
   import VideoConference.AccountsFixtures
 
+  alias VideoConference.Repo
   alias VideoConference.TelephoneSwitchboard.SharedLinks.SharedLink
+
+  describe "link_id validation" do
+    test "rejects a link_id longer than 22 characters" do
+      phone = create_phone_account(unique_phone())
+
+      changeset =
+        SharedLink.changeset(%SharedLink{}, %{
+          "name" => "Test Link",
+          "link_id" => String.duplicate("a", 23),
+          "phone_id" => phone.id,
+          "password_required" => false
+        })
+
+      refute changeset.valid?
+      assert %{link_id: ["should be at most 22 character(s)"]} = errors_on(changeset)
+    end
+
+    test "rejects a missing or empty link_id" do
+      phone = create_phone_account(unique_phone())
+
+      for link_id <- [nil, ""] do
+        changeset =
+          SharedLink.changeset(%SharedLink{}, %{
+            "name" => "Test Link",
+            "link_id" => link_id,
+            "phone_id" => phone.id,
+            "password_required" => false
+          })
+
+        refute changeset.valid?
+        assert %{link_id: ["can't be blank"]} = errors_on(changeset)
+      end
+    end
+
+    test "rejects a duplicate link_id under a different phone" do
+      phone1 = create_phone_account(unique_phone())
+      phone2 = create_phone_account(unique_phone())
+      link_id = generate_shared_link_link_id()
+
+      create_shared_link(%{
+        "name" => "First Link",
+        "link_id" => link_id,
+        "phone_id" => phone1.id,
+        "password_required" => false
+      })
+
+      assert {:error, changeset} =
+               %SharedLink{}
+               |> SharedLink.changeset(%{
+                 "name" => "Second Link",
+                 "link_id" => link_id,
+                 "phone_id" => phone2.id,
+                 "password_required" => false
+               })
+               |> Repo.insert()
+
+      assert %{link_id: ["has already been taken"]} = errors_on(changeset)
+    end
+  end
 
   describe "password validation" do
     test "validates password for shared link with password" do
