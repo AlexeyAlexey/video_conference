@@ -77,68 +77,41 @@ when the credential itself is valid and enabled.
   `aak_` secret
 - **THEN** the request is rejected with 401
 
-### Requirement: Public key resolution by application and key id
+### Requirement: Public key resolution by key id
 
-Given `application_id` and `public_key_id` params, the endpoint SHALL
-return the stored public key material for the enabled
-`StreamServerPublicKey` record whose id equals `public_key_id` and whose
-`application_id` equals `application_id`, as a JSON body containing
-`application_id`, `public_key_id`, `key`, and `algorithm` — the
-algorithm tells the stream server which JWT `alg` the key enforces.
-Missing or malformed params SHALL be rejected with 400.
+Given a `public_key_id` param, the endpoint SHALL return the stored
+public key material for the enabled, non-deleted signing key record
+whose id equals `public_key_id`, as a JSON body containing
+`public_key_id`, `key`, and `algorithm` — the algorithm tells the
+stream server which JWT `alg` the key enforces. A missing or malformed
+`public_key_id` SHALL be rejected with 400.
 
 #### Scenario: Key returned
 
-- **WHEN** an authorized stream server requests a key for an assigned
-  application and an enabled key id belonging to that application
-- **THEN** the response is 200 with `application_id`, `public_key_id`,
-  the stored `key` material, and the key's `algorithm`
+- **WHEN** an authenticated stream server requests an enabled,
+  non-deleted signing key by its record id
+- **THEN** the response is 200 with `public_key_id`, the stored `key`
+  material, and the key's `algorithm`
 
-#### Scenario: Malformed params rejected
+#### Scenario: Malformed param rejected
 
-- **WHEN** `application_id` or `public_key_id` is missing or not a UUID
+- **WHEN** `public_key_id` is missing or not a UUID
 - **THEN** the response is 400
 
-### Requirement: Assignment-scoped authorization
+### Requirement: Key not-found semantics
 
-The endpoint SHALL serve a key only when the authenticated stream server
-is assigned to the requested application via
-`application_stream_servers`. An authenticated server that is not
-assigned SHALL be rejected with 403.
-
-#### Scenario: Unassigned application forbidden
-
-- **WHEN** an authenticated stream server requests a key for an
-  application it is not assigned to
-- **THEN** the response is 403
-
-#### Scenario: Assigned application allowed
-
-- **WHEN** an authenticated stream server requests a key for an
-  application it is assigned to
-- **THEN** the request proceeds to key resolution
-
-### Requirement: Not-found semantics
-
-The endpoint SHALL respond 404 when the requested application does not
-exist or is disabled, or when the requested key does not exist, does not
-belong to the application, or is disabled. Disabled resources SHALL be
+The endpoint SHALL respond 404 when the requested key does not exist,
+is disabled, or is soft-deleted. Disabled and deleted keys SHALL be
 indistinguishable from missing ones.
 
 #### Scenario: Unknown key id
 
-- **WHEN** an authorized request names a `public_key_id` that does not
-  exist
+- **WHEN** an authenticated request names a `public_key_id` that does
+  not exist
 - **THEN** the response is 404
 
-#### Scenario: Key of another application
+#### Scenario: Disabled or deleted key
 
-- **WHEN** an authorized request names a `public_key_id` belonging to a
-  different application than `application_id`
-- **THEN** the response is 404
-
-#### Scenario: Disabled key or application
-
-- **WHEN** an authorized request names a disabled key or a disabled
-  application
+- **WHEN** an authenticated request names a disabled or soft-deleted
+  key
 - **THEN** the response is 404
