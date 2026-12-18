@@ -8,7 +8,7 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.Application do
   use Ecto.Schema
   import Ecto.Changeset
 
-  alias VideoConference.StreamServerAdminPortal.Applications.{ApiKey, StreamServerPublicKey}
+  alias VideoConference.StreamServerAdminPortal.Applications.ApiKey
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
@@ -19,7 +19,6 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.Application do
     field :lock_version, :integer, default: 1
 
     has_many :api_keys, ApiKey
-    has_many :stream_server_public_keys, StreamServerPublicKey
 
     timestamps()
   end

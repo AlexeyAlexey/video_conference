@@ -28,18 +28,8 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Router do
   scope "/api/application", VideoConferenceWeb.StreamServerAdminPortal.Applications do
     pipe_through [:api, ApiKeyAuth]
 
-    post "/connection-info", ConnectionInfoController, :show
     post "/connection-credentials", ConnectionCredentialsController, :show
     get "/available-countries", ConnectionInfoController, :available_countries
-
-    get "/public-keys", PublicKeysController, :index
-    get "/public-keys/get", PublicKeysController, :get
-    post "/public-keys/add", PublicKeysController, :add
-    post "/public-keys/enable", PublicKeysController, :enable
-    post "/public-keys/disable", PublicKeysController, :disable
-    post "/public-keys/remove", PublicKeysController, :remove
-    post "/public-keys/rename", PublicKeysController, :rename
-    post "/public-keys/change-description", PublicKeysController, :change_description
   end
 
   scope "/", VideoConferenceWeb.StreamServerAdminPortal do
@@ -66,10 +56,6 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Router do
       live "/applications", ApplicationsLive, :index
       live "/applications/new", ApplicationsLive, :new
 
-      live "/applications/stream-server-public-keys",
-           StreamServerPublicKeysLive,
-           :index
-
       live "/applications/stream-servers",
            ApplicationStreamServersLive,
            :index
@@ -86,10 +72,6 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Router do
       live "/stream-server-admin/settings", SettingsLive, :edit
       live "/stream-server-admin/applications", ApplicationsLive, :index
       live "/stream-server-admin/applications/new", ApplicationsLive, :new
-
-      live "/stream-server-admin/applications/stream-server-public-keys",
-           StreamServerPublicKeysLive,
-           :index
 
       live "/stream-server-admin/applications/stream-servers",
            ApplicationStreamServersLive,

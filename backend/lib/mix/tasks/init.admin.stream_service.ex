@@ -5,20 +5,19 @@ defmodule Mix.Tasks.Init.Admin.StreamService do
 
   alias VideoConference.AdminPortal.StreamService
 
-  @shortdoc "Registers the admin-portal self stream service app, API key, and signing key"
+  @shortdoc "Registers the admin-portal self stream service app and API key"
 
   @moduledoc """
   Mirrors the stream server admin portal application in the admin portal:
   registers a stream service app with the same UUID, marks it `self` and
-  enabled, stores the `aak_` secret as its enabled API key (encrypted),
-  and generates a disabled signing key pair.
+  enabled, and stores the `aak_` secret as its enabled API key
+  (encrypted).
 
       mix init.admin.stream_service --app-id UUID --api-key aak_...
-                                    [--host URL] [--algorithm ALG]
-                                    [--name NAME]
+                                    [--host URL] [--name NAME]
                                     [--output-format plain|json]
 
-  `--host` defaults to `http://localhost:4000`, `--algorithm` to `RS256`.
+  `--host` defaults to `http://localhost:4000`.
   """
 
   @impl true
@@ -29,7 +28,6 @@ defmodule Mix.Tasks.Init.Admin.StreamService do
           app_id: :string,
           api_key: :string,
           host: :string,
-          algorithm: :string,
           name: :string,
           output_format: :string
         ]
@@ -44,7 +42,6 @@ defmodule Mix.Tasks.Init.Admin.StreamService do
     app_id = opts[:app_id] || Mix.raise("missing required option --app-id")
     api_key = opts[:api_key] || Mix.raise("missing required option --api-key")
     host = opts[:host] || "http://localhost:4000"
-    algorithm = opts[:algorithm] || "RS256"
     name = opts[:name] || "self"
 
     if format == :json, do: Logger.configure(level: :none)
@@ -70,14 +67,6 @@ defmodule Mix.Tasks.Init.Admin.StreamService do
     })
     |> bang!()
 
-    {:ok, _signing_key, _public_pem} =
-      StreamService.generate_signing_key(%{
-        "name" => "bootstrap",
-        "algorithm" => algorithm,
-        "stream_service_app_id" => app.id
-      })
-      |> generate!()
-
     emit(format, %{app_id: app.id, host: host}, fn ->
       Mix.shell().info("app_id: #{app.id}")
       Mix.shell().info("host:   #{host}")
@@ -95,9 +84,6 @@ defmodule Mix.Tasks.Init.Admin.StreamService do
 
   defp emit(:json, map, _plain), do: Mix.shell().info(Jason.encode!(map))
   defp emit(:plain, _map, plain), do: plain.()
-
-  defp generate!({:ok, key, public_pem}), do: {:ok, key, public_pem}
-  defp generate!(other), do: bang!(other)
 
   defp bang!({:ok, result}), do: result
 

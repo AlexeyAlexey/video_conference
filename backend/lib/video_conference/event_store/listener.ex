@@ -11,14 +11,14 @@ defmodule VideoConference.EventStore.Listener do
           name: "my-listener",
           description: "keeps a projection up to date",
           events: [
-            VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
+            VideoConference.StreamServerAdminPortal.Applications.ApplicationWasAdded
           ],
           retries: 5,
           backoff: 500,
           max_backoff: 30_000
 
         @impl true
-        def handle_event(%StreamServerPublicKeyWasAdded{} = event) do
+        def handle_event(%ApplicationWasAdded{} = event) do
           # ...
           :ok
         end

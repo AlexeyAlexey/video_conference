@@ -85,8 +85,7 @@ defmodule Mix.Tasks.Init.StreamServerAdmin.StreamServer do
 
         Mix.shell().info(
           "Next: save the api_key to the stream server's ssak_key file " <>
-            "(STREAM_ADMIN_API_KEY_FILE), then run mix init.admin.signing_key " <>
-            "(requires mix phx.server running)"
+            "(STREAM_ADMIN_API_KEY_FILE / STREAM_ADMIN_API_KEY)"
         )
       end
     )

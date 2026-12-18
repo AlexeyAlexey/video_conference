@@ -19,7 +19,7 @@ defmodule Mix.Tasks.Init.Admin.StreamServiceTest do
     :ok
   end
 
-  test "creates a self+enabled app, an enabled aak_ key, and a disabled keyless signing key" do
+  test "creates a self+enabled app and an enabled aak_ key" do
     app_id = Ecto.UUID.generate()
     secret = "aak_#{Ecto.UUID.generate()}_secret"
 
@@ -37,17 +37,9 @@ defmodule Mix.Tasks.Init.Admin.StreamServiceTest do
     [api_key] = StreamService.list_api_keys(app_id)
     assert api_key.enabled == true
     assert {:ok, ^secret} = StreamService.decrypt_api_key(api_key)
-
-    [signing_key] = StreamService.list_signing_keys(app_id)
-    assert signing_key.enabled == false
-    assert signing_key.key_id == nil
-    assert signing_key.algorithm == "RS256"
-    assert signing_key.public_key =~ "PUBLIC KEY"
-    assert {:ok, private_pem} = StreamService.decrypt_signing_key(signing_key)
-    assert private_pem =~ "PRIVATE KEY"
   end
 
-  test "honors --host and --algorithm overrides" do
+  test "honors the --host override" do
     app_id = Ecto.UUID.generate()
 
     Mix.Task.rerun(@task, [
@@ -57,8 +49,6 @@ defmodule Mix.Tasks.Init.Admin.StreamServiceTest do
       "aak_x_y",
       "--host",
       "https://stream.example.com",
-      "--algorithm",
-      "EdDSA",
       "--output-format",
       "json"
     ])
@@ -70,8 +60,6 @@ defmodule Mix.Tasks.Init.Admin.StreamServiceTest do
 
     assert %StreamServiceApp{host: "https://stream.example.com"} =
              StreamService.get_app!(app_id)
-
-    assert [%{algorithm: "EdDSA"}] = StreamService.list_signing_keys(app_id)
   end
 
   test "fails without --app-id or --api-key and creates no records" do

@@ -1,8 +1,7 @@
 defmodule VideoConference.AdminPortal.StreamService.KeyEncryption do
   @moduledoc """
   Encrypts and decrypts secrets stored on StreamService records —
-  `api_key` on `StreamServiceAppApiKey` and `private_key` on
-  `StreamServiceSigningKey`.
+  `api_key` on `StreamServiceAppApiKey`.
 
   Uses `Plug.Crypto.MessageEncryptor` (AES-256-GCM). The encryption and
   signing keys are derived with SHA-256 from the

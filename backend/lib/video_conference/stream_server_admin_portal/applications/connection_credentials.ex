@@ -8,9 +8,8 @@ defmodule VideoConference.StreamServerAdminPortal.Applications.ConnectionCredent
   Each entry's server is rendezvous-selected (HRW) over the
   application's assigned pool in the entry's country — or, for the
   `"any"` wildcard, over the whole assigned pool including servers
-  without a `country` — via `Applications.stream_servers/1`, the same
-  selection `ConnectionInfo` uses. Every JWT is signed by the portal's
-  first enabled, non-deleted signing key.
+  without a `country` — via `Applications.stream_servers/1`. Every JWT
+  is signed by the portal's first enabled, non-deleted signing key.
   """
 
   require Logger

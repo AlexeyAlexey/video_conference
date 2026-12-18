@@ -9,7 +9,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.AdminComponents do
   navigation: a link to the dashboard, a "Stream servers" item with its
   "API keys" sub-item, a link to the signing keys page, an
   "Applications" item with its
-  "API keys", "Stream server public keys" and "Stream servers" sub-items,
+  "API keys" and "Stream servers" sub-items,
   the signed-in admin's email, a
   link to the settings page with its "Change password" sub-item, and a
   log out button. Rendered only when an admin is authenticated.
@@ -79,14 +79,6 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.AdminComponents do
             <li>
               <.link id="sidebar-api-keys-link" navigate="/stream-server-admin/api-keys">
                 API keys
-              </.link>
-            </li>
-            <li>
-              <.link
-                id="sidebar-stream-server-public-keys-link"
-                navigate="/stream-server-admin/applications/stream-server-public-keys"
-              >
-                Stream server public keys
               </.link>
             </li>
             <li>

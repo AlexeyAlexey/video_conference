@@ -1,9 +1,8 @@
 defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfoController do
   @moduledoc """
-  Resolves an application's requested `{key, country_code}` entries to
-  stream server connection info.
+  Serves the `available-countries` endpoint for applications.
 
-  Reached at `POST /stream-server-admin/api/application/connection-info` —
+  Reached at `GET /stream-server-admin/api/application/available-countries` —
   the main router forwards `"/stream-server-admin"` to the portal
   router, which pipes this route through `:api` and `ApiKeyAuth`, so
   `conn.assigns.api_credential` is already set on arrival.
@@ -12,55 +11,7 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfo
 
   alias VideoConference.StreamServerAdminPortal.Applications
 
-  alias VideoConferenceWeb.StreamServerAdminPortal.Applications.{
-    ConnectionInfoErrorJSON,
-    ConnectionInfoValidations
-  }
-
-  @doc """
-  Returns connection info for each requested `keys` entry.
-
-  Only `aak_` credentials may call this endpoint; the authenticated
-  credential identifies the application, which must be enabled.
-
-  ## Params
-
-    * `keys` — required JSON list of `1..4` entries, each a
-      `{"key", "country_code"}` object. `key` is a non-empty string,
-      unique within the request; `country_code` is an ISO alpha-2
-      code or the `"any"` wildcard, matched case-insensitively
-      (`"US"` resolves as `"us"`, `"ANY"` as `"any"`). `"any"`
-      resolves against every stream server assigned to the
-      application, including servers without a country.
-
-  ## Response
-
-  `200` — a JSON array with one `%{key, country_code, url,
-  cert_hash?}` entry per requested `keys` element, in request order.
-  Each entry echoes its `key` and resolves deterministically — the
-  same `(application, key)` resolves to the same server while the
-  assigned pool is unchanged.
-
-  `422` — `%{errors: %{detail, country_codes}}` naming the codes with
-  no assigned server. `400` malformed body, `401` wrong credential
-  type; a credential on a disabled application is rejected by
-  `ApiKeyAuth` with 401 before this endpoint runs.
-  """
-  def show(conn, params) do
-    with {:ok, application} <-
-           Applications.authenticated_application(conn.assigns[:api_credential]),
-         :ok <- ConnectionInfoValidations.validate(params),
-         {:ok, connection_info} <-
-           Applications.connection_info(
-             application_id: application.id,
-             keys: params["keys"]
-           ) do
-      render(conn, :show, connection_info: connection_info)
-    else
-      {:error, :unprocessable_entity, codes} -> error(conn, {:unprocessable_entity, codes})
-      {:error, status} -> error(conn, status)
-    end
-  end
+  alias VideoConferenceWeb.StreamServerAdminPortal.Applications.ConnectionInfoErrorJSON
 
   @doc """
   Returns the country codes the application has assigned servers for.

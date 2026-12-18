@@ -91,7 +91,7 @@ Admin sessions are cookie-based (token stored server-side in `admin_tokens`, val
 
 ## Stream server admin portal
 
-A second administrative UI lives under `/stream-server-admin`, forwarded from the main router to `VideoConferenceWeb.StreamServerAdminPortal.Router` (`lib/video_conference_web/stream_server_admin_portal/router.ex`). It manages the registry of stream servers and the third-party applications that integrate with them — applications, application↔server assignments, stream server public keys, and API keys.
+A second administrative UI lives under `/stream-server-admin`, forwarded from the main router to `VideoConferenceWeb.StreamServerAdminPortal.Router` (`lib/video_conference_web/stream_server_admin_portal/router.ex`). It manages the registry of stream servers and the third-party applications that integrate with them — applications, application↔server assignments, JWT signing keys, and API keys.
 
 Unlike the `/admin` portal, it uses its **own database**: `VideoConference.StreamServerAdminPortal.Repo` backed by `STREAM_SERVER_ADMIN_DATABASE_PATH`, with migrations in `priv/stream_server_admin_portal_repo/migrations` (run by the usual `mix ecto.migrate`, which covers both repos).
 
@@ -100,7 +100,8 @@ Unlike the `/admin` portal, it uses its **own database**: `VideoConference.Strea
 - **Sign in:** `http://localhost:4000/stream-server-admin/log-in`
 - **Dashboard:** `http://localhost:4000/stream-server-admin`
 - **Settings:** `/stream-server-admin/settings` — change password (expires all sessions)
-- **Applications:** `/stream-server-admin/applications` — manage applications, their public keys (`/applications/stream-server-public-keys`), and assigned servers (`/applications/stream-servers`)
+- **Applications:** `/stream-server-admin/applications` — manage applications and their assigned servers (`/applications/stream-servers`)
+- **Signing keys:** `/stream-server-admin/signing-keys` — register or generate JWT signing key pairs; the first enabled key signs join tokens and its record id is the JWT `kid`
 - **API keys:** `/stream-server-admin/api-keys` — issue application (`aak_`) credentials
 - **Stream servers:** `/stream-server-admin/stream-servers` — manage servers, assign them to applications, and issue stream server (`ssak_`) credentials under `/stream-servers/api-keys`
 
@@ -109,7 +110,7 @@ Unlike the `/admin` portal, it uses its **own database**: `VideoConference.Strea
 | Endpoint | Credential | Purpose |
 |----------|------------|---------|
 | `GET /stream-server-admin/api/stream-server/public-key?public_key_id=` | `ssak_` | Fetch an enabled signing key's public material by its record id (the JWT `kid`); any `ssak_` credential may fetch any key |
-| `POST /stream-server-admin/api/application/connection-info` | `aak_` | Resolve `{"keys": [{"key", "country_code"}]}` (1–4 entries, non-empty keys, alpha-2 country codes) to stream server connection info (`url`, `cert_hash`) for the calling application — each key rendezvous-selects a server from that entry's country pool |
+| `POST /stream-server-admin/api/application/connection-credentials` | `aak_` | Issue connection credentials for `{"keys": [{"key", "country_code", "stream_type"}], "participant_id"}` (1–4 key entries, alpha-2 country codes or `"any"`, `stream_type` of `video`/`audio`/`any`) — each key rendezvous-selects a server from that entry's country pool and returns `{"key", "country_code", "stream_type", "uri", "cert_hash?", "token"}` where `token` is a join JWT signed by the portal's first enabled signing key and `uri` carries it as `?auth_token=` |
 | `GET /stream-server-admin/api/application/available-countries` | `aak_` | List `{"country_code": "..."}` entries for country codes that have an assigned stream server |
 
 A default application and API key are seeded by migration — set `DEFAULT_STREAM_SERVER_APP_ID` / `DEFAULT_STREAM_SERVER_API_KEY` before migrating to pin them.
@@ -120,9 +121,9 @@ A default application and API key are seeded by migration — set `DEFAULT_STREA
 
 ### Connecting this deployment to the registry
 
-Shared-link conference credentials resolve their stream server dynamically: when a participant requests credentials, the backend calls the portal's `connection-info` API for the `{link_id}/{type}` keys and embeds the returned `url`/`cert_hash` into the signed auth tokens. For that to work, this deployment must be registered on both sides.
+Shared-link conference credentials resolve their stream server dynamically: when a participant requests credentials, the backend calls the portal's `connection-credentials` API for the `{link_id}/{type}` keys and returns the portal-signed `uri`/`token`/`cert_hash` entries. For that to work, this deployment must be registered on both sides.
 
-The registration is automated by four `mix init.*` tasks. For a local deployment the `./init.sh` script runs the whole sequence — it chains the outputs, starts `mix phx.server` itself for the publish step (unless `--no-server`), and can write the `ssak_` secret straight to a file with `--ssak-file`:
+The registration is automated by three `mix init.*` tasks. For a local deployment the `./init.sh` script runs the whole sequence — it chains the outputs and can write the `ssak_` secret straight to a file with `--ssak-file`:
 
 ```bash
 ./init.sh --ssak-file ../stream_server/ssak_key
@@ -134,17 +135,16 @@ Or run the tasks by hand, in order — each prints the values the next one needs
 dotenv -e .env mix init.stream_server_admin.application  # → application_id, aak_ api_key
 dotenv -e .env mix init.admin.stream_service --app-id <application_id> --api-key <aak_...>
 dotenv -e .env mix init.stream_server_admin.stream_server --app-id <application_id>  # → ssak_ api_key
-dotenv -e .env mix init.admin.signing_key                # publishes the JWT signing key
 ```
 
-The last task is the only one that does real HTTP: it publishes the signing key through the running backend's `public-keys` API, so `dotenv -e .env mix phx.server` must be up and reachable at the app host (`--host`, default `http://localhost:4000`). See "Initializing a fresh deployment" in the repo-root `README.md` for the full walkthrough.
+See "Initializing a fresh deployment" in the repo-root `README.md` for the full walkthrough.
 
 To do the same by hand in the portal UIs:
 
 1. In `/stream-server-admin`, create (or reuse) an **application** under `/stream-server-admin/applications` and assign it the stream servers that should serve it — set each server's **country** (`/stream-server-admin/stream-servers` → edit country) so per-country pools resolve correctly.
 2. Mint an `aak_` **application API key** for that application at `/stream-server-admin/api-keys` and copy the secret (shown once).
 3. In `/admin/stream-service/apps`, create a **stream service app** with the **same UUID** as the portal application and this deployment's base URL as its host (e.g. `http://localhost:4000`), then paste the `aak_` secret into its **API keys** (`/admin/stream-service/apps` → keys for that app).
-4. Mark the app **`self`** via its per-row toggle — at most one non-deleted app may carry the flag. The backend uses the self app's host + enabled API key secret (at most one API key may be enabled per app) to call `connection-info`.
+4. Mark the app **`self`** via its per-row toggle — at most one non-deleted app may carry the flag. The backend uses the self app's host + enabled API key secret (at most one API key may be enabled per app) to call `connection-credentials`.
 
 If no app is marked `self` (or it has no enabled API key), shared-link credential requests fail with `503`. Remote `422` responses (e.g. no server in the resolved country) pass through as `422`.
 

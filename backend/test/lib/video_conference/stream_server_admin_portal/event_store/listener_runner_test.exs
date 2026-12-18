@@ -2,7 +2,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
   use VideoConference.DataCase, async: false
 
   alias VideoConference.EventStore.{Event, ListenerRunner, ListenerState}
-  alias VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
+  alias VideoConference.StreamServerAdminPortal.Applications.ApplicationWasAdded
   alias VideoConference.StreamServerAdminPortal.EventStore
   alias VideoConference.StreamServerAdminPortal.EventStore.ListenersSupervisor
 
@@ -28,7 +28,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
       name: "recording-listener",
       description: "records delivered events",
       events: [
-        VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
+        VideoConference.StreamServerAdminPortal.Applications.ApplicationWasAdded
       ],
       retries: 0
 
@@ -44,7 +44,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
       name: "raising-listener",
       description: "always raises",
       events: [
-        VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
+        VideoConference.StreamServerAdminPortal.Applications.ApplicationWasAdded
       ],
       retries: 2,
       backoff: 25,
@@ -61,7 +61,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
     use VideoConference.EventStore.Listener,
       name: "other-boot-listener",
       events: [
-        VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
+        VideoConference.StreamServerAdminPortal.Applications.ApplicationWasAdded
       ]
 
     @impl true
@@ -103,20 +103,20 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
       attrs
       |> Enum.into(%{
         stream_id: Ecto.UUID.generate(),
-        application_id: Ecto.UUID.generate(),
-        name: "key",
-        key: "public-key",
+        id: Ecto.UUID.generate(),
+        name: "app",
         enabled: true,
-        description: nil
+        description: nil,
+        lock_version: 1
       })
-      |> then(&struct!(StreamServerPublicKeyWasAdded, &1))
+      |> then(&struct!(ApplicationWasAdded, &1))
 
     {:ok, _} = PortalRepo.transaction(EventStore.append([event]))
     event
   end
 
   defp last_seq do
-    EventStore.get_events([inspect(StreamServerPublicKeyWasAdded)], 0)
+    EventStore.get_events([inspect(ApplicationWasAdded)], 0)
     |> List.last()
     |> Map.fetch!(:seq)
   end
@@ -184,7 +184,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
         version: 1,
         event_type: "Not.Subscribed",
         payload:
-          :erlang.term_to_binary(%StreamServerPublicKeyWasAdded{
+          :erlang.term_to_binary(%ApplicationWasAdded{
             stream_id: Ecto.UUID.generate(),
             name: "other"
           })
@@ -192,9 +192,9 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
 
       {:ok, _pid} = start_runner(RecordingListener)
 
-      assert_receive {:recording_listener, %StreamServerPublicKeyWasAdded{name: "first"}}
-      assert_receive {:recording_listener, %StreamServerPublicKeyWasAdded{name: "second"}}
-      refute_receive {:recording_listener, %StreamServerPublicKeyWasAdded{name: "other"}}
+      assert_receive {:recording_listener, %ApplicationWasAdded{name: "first"}}
+      assert_receive {:recording_listener, %ApplicationWasAdded{name: "second"}}
+      refute_receive {:recording_listener, %ApplicationWasAdded{name: "other"}}
     end
 
     @tag capture_log: true
@@ -202,7 +202,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
       first = append_event(%{name: "first"})
       {:ok, _pid} = start_runner(RecordingListener)
 
-      assert_receive {:recording_listener, %StreamServerPublicKeyWasAdded{name: "first"}}
+      assert_receive {:recording_listener, %ApplicationWasAdded{name: "first"}}
 
       seq = last_seq()
       eventually(fn -> assert listener_state("recording-listener").last_seen_seq == seq end)
@@ -210,7 +210,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
       Application.put_env(:video_conference, :test_listener_result, {:error, :boom})
       second = append_event(%{name: "second"})
 
-      assert_receive {:recording_listener, %StreamServerPublicKeyWasAdded{name: "second"}}
+      assert_receive {:recording_listener, %ApplicationWasAdded{name: "second"}}
 
       eventually(fn ->
         listener = listener_state("recording-listener")
@@ -255,7 +255,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
       {:ok, pid} = start_runner(RecordingListener)
       ref = Process.monitor(pid)
 
-      assert_receive {:recording_listener, %StreamServerPublicKeyWasAdded{}}
+      assert_receive {:recording_listener, %ApplicationWasAdded{}}
       assert_receive {:DOWN, ^ref, :process, ^pid, :normal}
       refute Process.alive?(pid)
 
@@ -265,8 +265,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
 
       append_event(%{name: "never-delivered"})
 
-      refute_receive {:recording_listener,
-                      %StreamServerPublicKeyWasAdded{name: "never-delivered"}}
+      refute_receive {:recording_listener, %ApplicationWasAdded{name: "never-delivered"}}
     end
   end
 
@@ -328,7 +327,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
 
       failed_event = append_event(%{name: "poison"})
       {:ok, _pid} = start_runner(RecordingListener)
-      assert_receive {:recording_listener, %StreamServerPublicKeyWasAdded{name: "poison"}}
+      assert_receive {:recording_listener, %ApplicationWasAdded{name: "poison"}}
 
       eventually(fn ->
         assert listener_state("recording-listener").status == "failed"
@@ -346,8 +345,8 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
       assert listener.status == "ok"
       assert listener.last_error == nil
 
-      assert_receive {:recording_listener, %StreamServerPublicKeyWasAdded{name: "poison"}}
-      assert_receive {:recording_listener, %StreamServerPublicKeyWasAdded{name: "later"}}
+      assert_receive {:recording_listener, %ApplicationWasAdded{name: "poison"}}
+      assert_receive {:recording_listener, %ApplicationWasAdded{name: "later"}}
 
       eventually(fn ->
         assert listener_state("recording-listener").last_seen_seq == last_seq()
@@ -358,17 +357,16 @@ defmodule VideoConference.StreamServerAdminPortal.EventStore.ListenerRunnerTest 
   end
 
   describe "end to end" do
-    test "creating a stream server public key delivers the event and advances the cursor" do
+    test "creating an application delivers the event and advances the cursor" do
       {:ok, _pid} = start_runner(RecordingListener)
 
       application = StreamServerAdminPortalFixtures.application_fixture()
-      key = StreamServerAdminPortalFixtures.stream_server_public_key_fixture(application)
 
-      assert_receive {:recording_listener, %StreamServerPublicKeyWasAdded{stream_id: stream_id}}
+      assert_receive {:recording_listener, %ApplicationWasAdded{stream_id: stream_id}}
 
-      assert stream_id == key.id
+      assert stream_id == application.id
 
-      %Event{seq: seq} = PortalRepo.get_by!(Event, stream_id: key.id)
+      %Event{seq: seq} = PortalRepo.get_by!(Event, stream_id: application.id)
 
       eventually(fn ->
         assert listener_state("recording-listener").last_seen_seq == seq

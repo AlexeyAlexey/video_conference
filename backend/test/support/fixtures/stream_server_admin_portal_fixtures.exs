@@ -8,11 +8,7 @@ defmodule VideoConference.StreamServerAdminPortalFixtures do
   alias VideoConference.StreamServerAdminPortal.Accounts.{Admin, Scope}
   alias VideoConference.StreamServerAdminPortal.Applications
 
-  alias VideoConference.StreamServerAdminPortal.Applications.{
-    ApiKey,
-    Application,
-    StreamServerPublicKey
-  }
+  alias VideoConference.StreamServerAdminPortal.Applications.{ApiKey, Application}
 
   alias VideoConference.StreamServerAdminPortal.SigningKeys
   alias VideoConference.StreamServerAdminPortal.SigningKeys.SigningKey
@@ -74,27 +70,6 @@ defmodule VideoConference.StreamServerAdminPortalFixtures do
   def api_key_with_secret_fixture(%Application{} = application, attrs \\ %{}) do
     api_key = api_key_fixture(application, attrs)
     {api_key, api_key.plaintext_key}
-  end
-
-  def unique_stream_server_public_key_name,
-    do: "key-#{System.unique_integer([:positive])}"
-
-  def valid_public_key_pem,
-    do: "-----BEGIN PUBLIC KEY-----\nfake-public-key\n-----END PUBLIC KEY-----"
-
-  def stream_server_public_key_fixture(%Application{} = application, attrs \\ %{}) do
-    {:ok, %StreamServerPublicKey{} = key} =
-      attrs
-      |> Enum.into(%{
-        "name" => unique_stream_server_public_key_name(),
-        "key" => valid_public_key_pem(),
-        "algorithm" => "RS256",
-        "enabled" => true
-      })
-      |> Map.put("application_id", application.id)
-      |> Applications.create_stream_server_public_key()
-
-    key
   end
 
   def unique_stream_server_name, do: "stream-server-#{System.unique_integer([:positive])}"

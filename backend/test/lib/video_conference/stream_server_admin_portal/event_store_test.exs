@@ -2,7 +2,7 @@ defmodule VideoConference.StreamServerAdminPortal.EventStoreTest do
   use VideoConference.DataCase, async: false
 
   alias Ecto.Multi
-  alias VideoConference.StreamServerAdminPortal.Applications.StreamServerPublicKeyWasAdded
+  alias VideoConference.StreamServerAdminPortal.Applications.ApplicationWasAdded
   alias VideoConference.EventStore.{Event, Stream}
   alias VideoConference.StreamServerAdminPortal.EventStore
   alias VideoConference.StreamServerAdminPortal.Repo, as: PortalRepo
@@ -10,16 +10,16 @@ defmodule VideoConference.StreamServerAdminPortal.EventStoreTest do
   defp event_fixture(attrs \\ %{}) do
     Enum.into(attrs, %{
       stream_id: Ecto.UUID.generate(),
-      application_id: Ecto.UUID.generate(),
-      name: "key",
-      key: "public-key",
+      id: Ecto.UUID.generate(),
+      name: "app",
       enabled: true,
-      description: nil
+      description: nil,
+      lock_version: 1
     })
-    |> then(&struct!(StreamServerPublicKeyWasAdded, &1))
+    |> then(&struct!(ApplicationWasAdded, &1))
   end
 
-  defp event_type, do: inspect(StreamServerPublicKeyWasAdded)
+  defp event_type, do: inspect(ApplicationWasAdded)
 
   describe "append/1" do
     test "persists events with increasing seq on a created stream" do

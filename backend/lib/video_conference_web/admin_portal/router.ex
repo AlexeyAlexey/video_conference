@@ -39,7 +39,6 @@ defmodule VideoConferenceWeb.AdminPortal.Router do
       live "/known-hosts/:id/edit", KnownHostsLive, :edit
       live "/stream-service/apps", StreamServiceAppsLive, :index
       live "/stream-service/apps/api-keys", StreamServiceApiKeysLive, :index
-      live "/stream-service/apps/signing-keys", StreamServiceSigningKeysLive, :index
       live "/signaling-service/apps", SignalingServices.AppsLive, :index
       live "/signaling-service/apps/api-keys", SignalingServices.ApiKeysLive, :index
 
@@ -51,7 +50,6 @@ defmodule VideoConferenceWeb.AdminPortal.Router do
       live "/admin/known-hosts/:id/edit", KnownHostsLive, :edit
       live "/admin/stream-service/apps", StreamServiceAppsLive, :index
       live "/admin/stream-service/apps/api-keys", StreamServiceApiKeysLive, :index
-      live "/admin/stream-service/apps/signing-keys", StreamServiceSigningKeysLive, :index
       live "/admin/signaling-service/apps", SignalingServices.AppsLive, :index
       live "/admin/signaling-service/apps/api-keys", SignalingServices.ApiKeysLive, :index
     end

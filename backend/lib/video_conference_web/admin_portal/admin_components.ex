@@ -71,14 +71,6 @@ defmodule VideoConferenceWeb.AdminPortal.AdminComponents do
                 API Keys
               </.link>
             </li>
-            <li>
-              <.link
-                id="sidebar-stream-service-signing-keys-link"
-                navigate="/admin/stream-service/apps/signing-keys"
-              >
-                Signing Keys
-              </.link>
-            </li>
           </ul>
         </li>
         <li>
