@@ -23,6 +23,7 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
   alias VideoConference.StreamServerAdminPortal.Applications.{
     ApiKey,
     Application,
+    ConnectionCredentials,
     ConnectionInfo,
     ApplicationDescriptionWasUpdated,
     ApplicationWasAdded,
@@ -803,5 +804,31 @@ defmodule VideoConference.StreamServerAdminPortal.Applications do
   """
   def connection_info(application_id: application_id, keys: keys) do
     ConnectionInfo.execute(application_id: application_id, keys: keys)
+  end
+
+  @doc """
+  Resolves `keys` — a list of `%{key, country_code, stream_type}`
+  entries — to a list of connection credential entries (`%{key:,
+  country_code:, stream_type:, uri:, cert_hash?:, token:}`), one per
+  requested entry in request order. Each entry's `country_code` is an
+  ISO alpha-2 code or the `"any"` wildcard; the server is
+  rendezvous-selected over the application's assigned pool in that
+  entry's country — or over every assigned server for `"any"` — and
+  `token` is a join JWT signed by the portal's first enabled,
+  non-deleted signing key. Delegates to
+  `ConnectionCredentials.execute/1`.
+  """
+  def connection_credentials(
+        application_id: application_id,
+        keys: keys,
+        participant_id: participant_id,
+        exp: exp
+      ) do
+    ConnectionCredentials.execute(
+      application_id: application_id,
+      keys: keys,
+      participant_id: participant_id,
+      exp: exp
+    )
   end
 end
