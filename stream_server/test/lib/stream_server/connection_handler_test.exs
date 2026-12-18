@@ -29,7 +29,7 @@ defmodule StreamServer.ConnectionHandlerTest do
   defp sign(context, claims) do
     {:ok, auth_token} =
       AuthToken.generate_token(claims, context.private_pem,
-        headers: %{"kid" => "#{context.app_id}/key-1"}
+        headers: %{"kid" => "key-1"}
       )
 
     auth_token
@@ -39,6 +39,7 @@ defmodule StreamServer.ConnectionHandlerTest do
     test "successfully", context do
       data = %{
         room_id: "phone_call:123e4567-e89b-12d3-a456-426614174000",
+        application_id: context.app_id,
         participant_id: 123,
         stream_type: "audio",
         custom_params: %{
@@ -59,7 +60,7 @@ defmodule StreamServer.ConnectionHandlerTest do
 
       assert state ==
                data
-               |> Map.take([:room_id, :participant_id, :custom_params, :stream_type])
+               |> Map.take([:room_id, :application_id, :participant_id, :custom_params, :stream_type])
                |> Map.update!(:room_id, &(context.app_id <> "/" <> &1))
     end
 
@@ -74,6 +75,7 @@ defmodule StreamServer.ConnectionHandlerTest do
     test "successfully", context do
       data = %{
         room_id: "conference/audio/42",
+        application_id: context.app_id,
         participant_id: 123,
         stream_type: "audio",
         custom_params: %{
@@ -92,7 +94,7 @@ defmodule StreamServer.ConnectionHandlerTest do
 
       assert state ==
                data
-               |> Map.take([:room_id, :participant_id, :custom_params, :stream_type])
+               |> Map.take([:room_id, :application_id, :participant_id, :custom_params, :stream_type])
                |> Map.update!(:room_id, &(context.app_id <> "/" <> &1))
     end
 

@@ -63,19 +63,20 @@ StreamServer.Application (OTP Application)
 
 1. Client sends JWT token in URL query: `https://localhost:4433/authToken?auth_token=xxx`
 2. `SessionParameters.parse/1` extracts query params including `auth_token`
-3. `AuthUserConnection.auth/1` reads the `kid` header (`application_id/key_id`) via `Joken.peek_header/1` — tokens without a `kid` are rejected (no `host`-claim fallback)
-4. The public key is resolved from `StreamServer.Auth.PublicKeyCache` (ETS, 60s TTL) or fetched from the admin portal via `StreamServer.Auth.StreamAdminKey.fetch/2`:
-   `GET {STREAM_ADMIN_URL}/stream-server-admin/api/stream-server/public-key?application_id=...&public_key_id=...` with the `X-API-Key: STREAM_ADMIN_API_KEY` header
+3. `AuthUserConnection.auth/1` reads the `kid` header (a bare public key id) via `Joken.peek_header/1` — tokens without a `kid` are rejected; the value is used verbatim, never split
+4. The public key is resolved from `StreamServer.Auth.PublicKeyCache` (ETS, 60s TTL) or fetched from the admin portal via `StreamServer.Auth.StreamAdminKey.fetch/1`:
+   `GET {STREAM_ADMIN_URL}/stream-server-admin/api/stream-server/public-key?public_key_id=...` with the `X-API-Key: STREAM_ADMIN_API_KEY` header
 5. `AuthToken.verify_token/3` verifies the signature using the algorithm the portal declares for the key (`RS256`, `ES256`, `EdDSA`, ...), not a hardcoded one
-6. The session `room_id` is namespaced: `application_id/room_id` — the `kid`'s application id prefixes the claim's `room_id`, isolating PubSub topics per application
+6. `ConnectionHandler.handle_session/1` namespaces the session `room_id`: `application_id/room_id` — the verified `application_id` claim prefixes the claim's `room_id`, isolating PubSub topics per application; `application_id` is also kept as a session attribute
 
 ### JWT Claims Format
 
-The `kid` header selects the verification key. Required claims:
+The `kid` header is the bare public key id that selects the verification key. Required claims:
 
 ```json
 {
   "room_id": "conference/audio/42",
+  "application_id": "app-1",
   "participant_id": 123,
   "stream_type": "audio|video|event",
   "custom_params": {}

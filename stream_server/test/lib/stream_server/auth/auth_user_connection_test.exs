@@ -21,10 +21,11 @@ defmodule StreamServer.AuthUserConnectionTest do
      app_id: "app-#{System.unique_integer([:positive])}"}
   end
 
-  defp claims(overrides \\ %{}) do
+  defp claims(context, overrides \\ %{}) do
     Map.merge(
       %{
         room_id: "conference/audio/42",
+        application_id: context.app_id,
         participant_id: 123,
         stream_type: "audio",
         custom_params: %{"id" => "id", "type" => "conference"}
@@ -38,7 +39,7 @@ defmodule StreamServer.AuthUserConnectionTest do
       AuthToken.generate_token(
         claims,
         context.private_pem,
-        Keyword.merge([headers: %{"kid" => "#{context.app_id}/key-1"}], opts)
+        Keyword.merge([headers: %{"kid" => "key-1"}], opts)
       )
 
     auth_token
@@ -55,20 +56,21 @@ defmodule StreamServer.AuthUserConnectionTest do
              AuthUserConnection.auth(nil)
   end
 
-  test "valid kid token authenticates and namespaces the room id", context do
+  test "valid kid token authenticates and returns the raw room id", context do
     stub_portal_key(context.public_pem)
 
-    auth_token = sign(context, claims())
+    auth_token = sign(context, claims(context))
 
     assert {:ok,
             %{
-              room_id: room_id,
+              room_id: "conference/audio/42",
+              application_id: application_id,
               participant_id: 123,
               stream_type: "audio",
               custom_params: %{"id" => "id", "type" => "conference"}
             }} = AuthUserConnection.auth(auth_token)
 
-    assert room_id == context.app_id <> "/conference/audio/42"
+    assert application_id == context.app_id
   end
 
   test "token without kid is rejected without contacting the portal", context do
@@ -77,30 +79,33 @@ defmodule StreamServer.AuthUserConnectionTest do
       Req.Test.json(conn, %{"key" => context.public_pem, "algorithm" => "RS256"})
     end)
 
-    {:ok, auth_token} = AuthToken.generate_token(claims(), context.private_pem)
+    {:ok, auth_token} = AuthToken.generate_token(claims(context), context.private_pem)
 
     assert {:error, "kid is missing or malformed"} = AuthUserConnection.auth(auth_token)
     refute_received :portal_called
   end
 
-  test "kid that does not split into two parts is rejected without contacting the portal",
-       context do
+  test "kid content is used verbatim as the public key id", context do
     Req.Test.stub(@stub, fn conn ->
-      send(self(), :portal_called)
+      conn = Plug.Conn.fetch_query_params(conn)
+      send(self(), {:portal_params, conn.query_params})
       Req.Test.json(conn, %{"key" => context.public_pem, "algorithm" => "RS256"})
     end)
 
     {:ok, auth_token} =
-      AuthToken.generate_token(claims(), context.private_pem, headers: %{"kid" => "no-separator"})
+      AuthToken.generate_token(claims(context), context.private_pem,
+        headers: %{"kid" => "app-7/key-1"}
+      )
 
-    assert {:error, "kid is missing or malformed"} = AuthUserConnection.auth(auth_token)
-    refute_received :portal_called
+    assert {:ok, _} = AuthUserConnection.auth(auth_token)
+    assert_received {:portal_params, %{"public_key_id" => "app-7/key-1"} = params}
+    refute Map.has_key?(params, "application_id")
   end
 
   test "portal error rejects the connection", context do
     Req.Test.stub(@stub, &Plug.Conn.send_resp(&1, 500, "internal server error"))
 
-    auth_token = sign(context, claims())
+    auth_token = sign(context, claims(context))
 
     assert {:error, "public key cannot be fetched"} = AuthUserConnection.auth(auth_token)
   end
@@ -111,8 +116,8 @@ defmodule StreamServer.AuthUserConnectionTest do
     {other_private_pem, _other_public_pem} = TestKeys.generate_pair()
 
     {:ok, auth_token} =
-      AuthToken.generate_token(claims(), other_private_pem,
-        headers: %{"kid" => "#{context.app_id}/key-1"}
+      AuthToken.generate_token(claims(context), other_private_pem,
+        headers: %{"kid" => "key-1"}
       )
 
     assert {:error, "user cannot be authenticated"} = AuthUserConnection.auth(auth_token)
@@ -123,7 +128,7 @@ defmodule StreamServer.AuthUserConnectionTest do
       Req.Test.json(conn, %{"key" => context.public_pem, "algorithm" => "RS256"})
     end)
 
-    auth_token = sign(context, claims())
+    auth_token = sign(context, claims(context))
 
     assert {:ok, _} = AuthUserConnection.auth(auth_token)
     assert {:ok, _} = AuthUserConnection.auth(auth_token)
@@ -134,27 +139,37 @@ defmodule StreamServer.AuthUserConnectionTest do
     stub_portal_key(public_pem, "ES256")
 
     {:ok, auth_token} =
-      AuthToken.generate_token(claims(), private_pem,
+      AuthToken.generate_token(claims(context), private_pem,
         algorithm: "ES256",
-        headers: %{"kid" => "#{context.app_id}/key-1"}
+        headers: %{"kid" => "key-1"}
       )
 
-    assert {:ok, %{room_id: room_id}} = AuthUserConnection.auth(auth_token)
-    assert room_id == context.app_id <> "/conference/audio/42"
+    assert {:ok, %{room_id: "conference/audio/42", application_id: application_id}} =
+             AuthUserConnection.auth(auth_token)
+
+    assert application_id == context.app_id
   end
 
   test "room_id is required parameter", context do
     stub_portal_key(context.public_pem)
 
-    auth_token = sign(context, claims() |> Map.delete(:room_id))
+    auth_token = sign(context, claims(context) |> Map.delete(:room_id))
 
     assert {:error, "room_id is reuired"} = AuthUserConnection.auth(auth_token)
+  end
+
+  test "application_id is required parameter", context do
+    stub_portal_key(context.public_pem)
+
+    auth_token = sign(context, claims(context) |> Map.delete(:application_id))
+
+    assert {:error, "application_id is reuired"} = AuthUserConnection.auth(auth_token)
   end
 
   test "participant_id is required parameter", context do
     stub_portal_key(context.public_pem)
 
-    auth_token = sign(context, claims() |> Map.delete(:participant_id))
+    auth_token = sign(context, claims(context) |> Map.delete(:participant_id))
 
     assert {:error, "participant_id is reuired"} = AuthUserConnection.auth(auth_token)
   end
@@ -162,7 +177,7 @@ defmodule StreamServer.AuthUserConnectionTest do
   test "participant_id is not integer", context do
     stub_portal_key(context.public_pem)
 
-    auth_token = sign(context, claims(%{participant_id: "123"}))
+    auth_token = sign(context, claims(context, %{participant_id: "123"}))
 
     assert {:error, "participant_id is reuired"} = AuthUserConnection.auth(auth_token)
   end
@@ -170,7 +185,7 @@ defmodule StreamServer.AuthUserConnectionTest do
   test "stream_type is required parameter", context do
     stub_portal_key(context.public_pem)
 
-    auth_token = sign(context, claims() |> Map.delete(:stream_type))
+    auth_token = sign(context, claims(context) |> Map.delete(:stream_type))
 
     assert {:error, "stream_type is reuired"} = AuthUserConnection.auth(auth_token)
   end

@@ -5,8 +5,8 @@ defmodule StreamServer.StreamAdminAPI do
 
   @public_key_path "/stream-server-admin/api/stream-server/public-key"
 
-  def fetch_public_key(app_id, key_id) do
-    get(@public_key_path, application_id: app_id, public_key_id: key_id)
+  def fetch_public_key(key_id) do
+    get(@public_key_path, public_key_id: key_id)
   end
 
   defp get(path, params) do

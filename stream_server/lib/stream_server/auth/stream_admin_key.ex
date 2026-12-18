@@ -3,8 +3,8 @@ defmodule StreamServer.Auth.StreamAdminKey do
 
   @error "public key cannot be fetched"
 
-  def fetch(app_id, key_id) do
-    case StreamAdminAPI.fetch_public_key(app_id, key_id) do
+  def fetch(key_id) do
+    case StreamAdminAPI.fetch_public_key(key_id) do
       {:ok, %{"key" => key, "algorithm" => algorithm}}
       when is_binary(key) and is_binary(algorithm) ->
         {:ok, key, algorithm}

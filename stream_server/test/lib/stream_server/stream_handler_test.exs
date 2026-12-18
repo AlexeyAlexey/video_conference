@@ -7,7 +7,8 @@ defmodule StreamServer.StreamHandlerTest do
   describe "phone call" do
     test "successfully" do
       state = %{
-        room_id: "phone_call:123e4567-e89b-12d3-a456-426614174000",
+        room_id: "app-1/phone_call:123e4567-e89b-12d3-a456-426614174000",
+        application_id: "app-1",
         participant_id: 123,
         custom_params: %{
           "id" => "id",
@@ -23,9 +24,15 @@ defmodule StreamServer.StreamHandlerTest do
       assert {:continue, updated_state} = mock_stream() |> StreamHandler.handle_stream(state)
 
       assert updated_state
-             |> Map.take([:room_id, :participant_id, :custom_params, :package_handler]) ==
+             |> Map.take([
+               :room_id,
+               :application_id,
+               :participant_id,
+               :custom_params,
+               :package_handler
+             ]) ==
                state
-               |> Map.take([:room_id, :participant_id, :custom_params])
+               |> Map.take([:room_id, :application_id, :participant_id, :custom_params])
                |> Map.put(:package_handler, %{buffer: <<>>, leftover_bytes: 0})
     end
 

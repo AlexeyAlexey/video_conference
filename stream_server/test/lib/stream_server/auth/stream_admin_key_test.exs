@@ -20,37 +20,37 @@ defmodule StreamServer.Auth.StreamAdminKeyTest do
     Req.Test.stub(@stub, fn conn ->
       conn = Plug.Conn.fetch_query_params(conn)
 
-      assert conn.query_params["application_id"] == "app-1"
+      refute Map.has_key?(conn.query_params, "application_id")
       assert conn.query_params["public_key_id"] == "key-1"
       assert Plug.Conn.get_req_header(conn, "x-api-key") == ["ssak_test_key"]
 
       Req.Test.json(conn, %{"key" => "PUBLIC_PEM", "algorithm" => "RS256"})
     end)
 
-    assert {:ok, "PUBLIC_PEM", "RS256"} = StreamAdminKey.fetch("app-1", "key-1")
+    assert {:ok, "PUBLIC_PEM", "RS256"} = StreamAdminKey.fetch("key-1")
   end
 
   test "returns error on non-200 response" do
     Req.Test.stub(@stub, &Plug.Conn.send_resp(&1, 403, "forbidden"))
 
-    assert {:error, "public key cannot be fetched"} = StreamAdminKey.fetch("app-1", "key-1")
+    assert {:error, "public key cannot be fetched"} = StreamAdminKey.fetch("key-1")
   end
 
   test "returns error when key field is missing" do
     Req.Test.stub(@stub, &Req.Test.json(&1, %{"algorithm" => "RS256"}))
 
-    assert {:error, "public key cannot be fetched"} = StreamAdminKey.fetch("app-1", "key-1")
+    assert {:error, "public key cannot be fetched"} = StreamAdminKey.fetch("key-1")
   end
 
   test "returns error when algorithm field is missing" do
     Req.Test.stub(@stub, &Req.Test.json(&1, %{"key" => "PUBLIC_PEM"}))
 
-    assert {:error, "public key cannot be fetched"} = StreamAdminKey.fetch("app-1", "key-1")
+    assert {:error, "public key cannot be fetched"} = StreamAdminKey.fetch("key-1")
   end
 
   test "returns error when fields are not binaries" do
     Req.Test.stub(@stub, &Req.Test.json(&1, %{"key" => nil, "algorithm" => "RS256"}))
 
-    assert {:error, "public key cannot be fetched"} = StreamAdminKey.fetch("app-1", "key-1")
+    assert {:error, "public key cannot be fetched"} = StreamAdminKey.fetch("key-1")
   end
 end

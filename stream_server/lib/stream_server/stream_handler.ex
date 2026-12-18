@@ -20,6 +20,7 @@ defmodule StreamServer.StreamHandler do
      state
      |> Map.take([
        :room_id,
+       :application_id,
        :participant_id,
        :stream_type,
        :custom_params
