@@ -1,14 +1,29 @@
 defmodule SignalingServerWeb.SharedLinkChannelTest do
   use SignalingServerWeb.ChannelCase
 
+  alias SignalingServer.Auth.PublicKeyCache
   alias SignalingServer.Test.SharedLinkTokenHelper, as: Tokens
   alias SignalingServerWeb.{SharedLinkChannel, UserSocket}
 
-  @link_id "abc"
-  @topic "shared_link_conference:abc"
+  @stub __MODULE__.Stub
+  @conference_id "app-1/abc"
+  @topic "shared_link_conference:app-1/abc"
 
   setup do
-    Application.put_env(:signaling_server, :jwt_public_key, Tokens.public_key_pem())
+    Application.put_env(:signaling_server, :signaling_admin_req_opts,
+      plug: {Req.Test, @stub},
+      retry: false
+    )
+
+    :ets.delete_all_objects(PublicKeyCache)
+
+    Req.Test.stub(@stub, fn conn ->
+      conn = Plug.Conn.fetch_query_params(conn)
+      Req.Test.json(conn, %{"key" => Tokens.public_key_pem(), "algorithm" => "RS256"})
+    end)
+
+    on_exit(fn -> Application.delete_env(:signaling_server, :signaling_admin_req_opts) end)
+
     :ok
   end
 
@@ -16,13 +31,18 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
     socket(UserSocket, "socket-#{participant_id}-#{System.unique_integer([:positive])}", %{})
   end
 
-  defp join_channel(participant_id, link_id \\ @link_id, claims_fun \\ & &1, extra_params \\ %{}) do
-    token = Tokens.mint(claims_fun.(Tokens.valid_claims(link_id, participant_id)))
+  defp join_channel(
+         participant_id,
+         conference_id \\ @conference_id,
+         claims_fun \\ & &1,
+         extra_params \\ %{}
+       ) do
+    token = Tokens.mint(claims_fun.(Tokens.valid_claims(conference_id, participant_id)))
 
     subscribe_and_join(
       socket_for(participant_id),
       SharedLinkChannel,
-      "shared_link_conference:#{link_id}",
+      "shared_link_conference:#{conference_id}",
       Map.put(extra_params, "token", token)
     )
   end
@@ -44,8 +64,26 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
                })
     end
 
-    test "token for a different shared link is rejected" do
-      token = Tokens.mint(Tokens.valid_claims("other-link", 1))
+    test "token without a kid is rejected" do
+      token = Tokens.mint(Tokens.valid_claims(@conference_id, 1), Tokens.signer(nil))
+
+      assert {:error, %{reason: "unauthorized"}} =
+               subscribe_and_join(socket_for(1), SharedLinkChannel, @topic, %{
+                 "token" => token
+               })
+    end
+
+    test "token for a different conference is rejected" do
+      token = Tokens.mint(Tokens.valid_claims("app-1/other-link", 1))
+
+      assert {:error, %{reason: "unauthorized"}} =
+               subscribe_and_join(socket_for(1), SharedLinkChannel, @topic, %{
+                 "token" => token
+               })
+    end
+
+    test "token for the same link under a different application is rejected" do
+      token = Tokens.mint(Tokens.valid_claims("app-2/abc", 1))
 
       assert {:error, %{reason: "unauthorized"}} =
                subscribe_and_join(socket_for(1), SharedLinkChannel, @topic, %{
@@ -55,37 +93,43 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
 
     test "token with a different topic_prefix is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel(1, @link_id, &%{&1 | "topic_prefix" => "other_topic:"})
+               join_channel(1, @conference_id, &%{&1 | "topic_prefix" => "other_topic"})
+    end
+
+    test "token for a different host is rejected" do
+      assert {:error, %{reason: "unauthorized"}} =
+               join_channel(1, @conference_id, &%{&1 | "host" => "other.example.com"})
     end
 
     test "expired token is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel(1, @link_id, &%{&1 | "exp" => Joken.current_time() - 10})
+               join_channel(1, @conference_id, &%{&1 | "exp" => Joken.current_time() - 10})
     end
 
     test "token without exp is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel(1, @link_id, &Map.delete(&1, "exp"))
+               join_channel(1, @conference_id, &Map.delete(&1, "exp"))
     end
 
     test "token without participant_id is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel(1, @link_id, &Map.delete(&1, "participant_id"))
+               join_channel(1, @conference_id, &Map.delete(&1, "participant_id"))
     end
 
     test "optional join param of the wrong type is rejected" do
       assert {:error, %{reason: "unauthorized"}} =
-               join_channel(1, @link_id, & &1, %{"audio_muted" => "yes"})
+               join_channel(1, @conference_id, & &1, %{"audio_muted" => "yes"})
     end
 
     test "participant_name join param over 150 characters is rejected" do
       params = %{"participant_name" => String.duplicate("a", 151)}
 
-      assert {:error, %{reason: "unauthorized"}} = join_channel(1, @link_id, & &1, params)
+      assert {:error, %{reason: "unauthorized"}} =
+               join_channel(1, @conference_id, & &1, params)
     end
 
     test "token signed by a different key is rejected" do
-      token = Tokens.mint(Tokens.valid_claims(@link_id, 1), Tokens.other_signer())
+      token = Tokens.mint(Tokens.valid_claims(@conference_id, 1), Tokens.other_signer())
 
       assert {:error, %{reason: "unauthorized"}} =
                subscribe_and_join(socket_for(1), SharedLinkChannel, @topic, %{
@@ -114,6 +158,15 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
              ]
     end
 
+    test "same link id under different applications lands in isolated conferences" do
+      {:ok, %{participants: []}, _socket1} = join_channel(1, "app-1/abc")
+      {:ok, %{participants: []}, _socket2} = join_channel(2, "app-2/abc")
+
+      {:ok, %{participants: roster}, _socket3} = join_channel(3, "app-2/abc")
+
+      refute Enum.any?(roster, &(&1.participant_id == 1))
+    end
+
     test "optional join params seed the roster entry" do
       params = %{
         "participant_name" => "Alice",
@@ -122,7 +175,7 @@ defmodule SignalingServerWeb.SharedLinkChannelTest do
       }
 
       {:ok, _, _observer} = join_channel(2)
-      {:ok, _, _socket1} = join_channel(1, @link_id, & &1, params)
+      {:ok, _, _socket1} = join_channel(1, @conference_id, & &1, params)
 
       assert_push "participant_joined", %{
         participant_id: 1,

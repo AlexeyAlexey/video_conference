@@ -16,6 +16,7 @@ defmodule SignalingServer.Application do
       {Phoenix.PubSub, name: SignalingServer.PubSub},
       {Registry, keys: :unique, name: SignalingServer.SharedLink.Registry},
       {DynamicSupervisor, name: SignalingServer.SharedLink.ChannelStateSupervisor},
+      SignalingServer.Auth.PublicKeyCache,
       # Start a worker by calling: SignalingServer.Worker.start_link(arg)
       # {SignalingServer.Worker, arg},
       # Start to serve requests, typically the last entry

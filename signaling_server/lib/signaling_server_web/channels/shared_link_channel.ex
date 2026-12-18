@@ -4,19 +4,19 @@ defmodule SignalingServerWeb.SharedLinkChannel do
   alias SignalingServer.SharedLink.{ChannelState, Participant, Token}
 
   @impl true
-  def join("shared_link_conference:" <> shared_link_id, %{"token" => token} = params, socket) do
-    with {:ok, claims} <- Token.verify(token, shared_link_id),
+  def join("shared_link_conference:" <> conference_id, %{"token" => token} = params, socket) do
+    with {:ok, claims} <- Token.verify(token, conference_id),
          true <- Participant.optional_params_valid?(params),
          {:ok, roster} <-
            ChannelState.join(
-             shared_link_id,
+             conference_id,
              claims["participant_id"],
              self(),
              Participant.from_params(params)
            ) do
       socket =
         socket
-        |> assign(:shared_link_id, shared_link_id)
+        |> assign(:conference_id, conference_id)
         |> assign(:participant_id, claims["participant_id"])
 
       {:ok, %{participants: roster}, socket}
@@ -29,29 +29,29 @@ defmodule SignalingServerWeb.SharedLinkChannel do
 
   @impl true
   def handle_in("participant_name_updated", %{"name" => name}, socket) do
-    case ChannelState.set_name(link_id(socket), participant_id(socket), name) do
+    case ChannelState.set_name(conference_id(socket), participant_id(socket), name) do
       :ok -> {:noreply, socket}
       {:error, reason} -> {:reply, {:error, %{reason: reason}}, socket}
     end
   end
 
   def handle_in("audio_muted", _payload, socket) do
-    ChannelState.set_audio_muted(link_id(socket), participant_id(socket), true)
+    ChannelState.set_audio_muted(conference_id(socket), participant_id(socket), true)
     {:noreply, socket}
   end
 
   def handle_in("audio_unmuted", _payload, socket) do
-    ChannelState.set_audio_muted(link_id(socket), participant_id(socket), false)
+    ChannelState.set_audio_muted(conference_id(socket), participant_id(socket), false)
     {:noreply, socket}
   end
 
   def handle_in("video_muted", _payload, socket) do
-    ChannelState.set_video_muted(link_id(socket), participant_id(socket), true)
+    ChannelState.set_video_muted(conference_id(socket), participant_id(socket), true)
     {:noreply, socket}
   end
 
   def handle_in("video_unmuted", _payload, socket) do
-    ChannelState.set_video_muted(link_id(socket), participant_id(socket), false)
+    ChannelState.set_video_muted(conference_id(socket), participant_id(socket), false)
     {:noreply, socket}
   end
 
@@ -70,6 +70,6 @@ defmodule SignalingServerWeb.SharedLinkChannel do
 
   def handle_info(_message, socket), do: {:noreply, socket}
 
-  defp link_id(socket), do: socket.assigns.shared_link_id
+  defp conference_id(socket), do: socket.assigns.conference_id
   defp participant_id(socket), do: socket.assigns.participant_id
 end
