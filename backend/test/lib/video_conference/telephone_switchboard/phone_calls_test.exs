@@ -1,14 +1,11 @@
 defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
   use VideoConferenceWeb.ConnCase
 
-  import Ecto.Query
   import VideoConference.TelephoneSwitchboard.PhoneCallFixtures
   import VideoConference.StreamServiceFixtures
 
   alias VideoConference.AdminPortal.StreamService
   alias VideoConference.Repo
-  alias VideoConference.AdminPortal.StreamService.StreamServiceSigningKey
-  alias VideoConference.Streaming.AuthTokenTestHelper
   alias VideoConference.TelephoneSwitchboard.PhoneCalls
   alias VideoConference.TelephoneSwitchboard.PhoneCalls.PhoneCall
 
@@ -129,9 +126,11 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
 
   describe "connection_credentials/1" do
     setup do
-      {app, signing_key} = self_app_fixture()
-      stub_connection_info(&connection_info_response/1)
-      {:ok, app: app, signing_key: signing_key}
+      _self_app = self_app_fixture()
+
+      stub_connection_credentials(fn body -> connection_credentials_response(body["keys"]) end)
+
+      :ok
     end
 
     test "returns connection options for audio and video streams" do
@@ -142,25 +141,18 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
           to_host_id: "local",
           to: 456,
           direction: "outcome",
-          stream_types: ["audio", "video", "event"]
+          stream_types: ["audio", "video"]
         )
 
       assert {:ok, connection_options} = result
       assert is_map(connection_options)
 
       assert %{
-               "switchboard_audio_server_cert_hash" => switchboard_audio_server_cert_hash,
-               "switchboard_audio_uri" => switchboard_audio_uri,
-               "switchboard_video_server_cert_hash" => switchboard_video_server_cert_hash,
-               "switchboard_video_uri" => switchboard_video_uri,
-               "switchboard_event_uri" => switchboard_event_uri
+               "switchboard_audio_server_cert_hash" => "hash",
+               "switchboard_audio_uri" => "https://audio.stream.example.com?auth_token=tok-audio",
+               "switchboard_video_server_cert_hash" => "hash",
+               "switchboard_video_uri" => "https://video.stream.example.com?auth_token=tok-video"
              } = connection_options
-
-      assert switchboard_audio_server_cert_hash
-      assert switchboard_audio_uri
-      assert switchboard_video_server_cert_hash
-      assert switchboard_video_uri
-      assert switchboard_event_uri
     end
 
     test "resolves one key per stream type pinned on the phone_call_id" do
@@ -174,136 +166,36 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
                  stream_types: ["audio", "video"]
                )
 
+      phone_call = Repo.one!(PhoneCall)
+
       assert_received {:remote_request, request}
       assert request.method == "POST"
-      assert request.request_path =~ "/stream-server-admin/api/application/connection-info"
+
+      assert request.request_path ==
+               "/stream-server-admin/api/application/connection-credentials"
+
       assert request.x_api_key == ["aak_self_secret"]
 
-      assert [
-               %{"key" => audio_key, "country_code" => "any"},
-               %{"key" => video_key, "country_code" => "any"}
-             ] = request.body["keys"]
-
-      assert audio_key =~ ~r/^\d+\/audio$/
-      assert video_key =~ ~r/^\d+\/video$/
-
-      assert String.trim_trailing(audio_key, "/audio") ==
-               String.trim_trailing(video_key, "/video")
+      assert request.body == %{
+               "participant_id" => 123,
+               "keys" => [
+                 %{
+                   "key" => "phone_call/audio/#{phone_call.id}",
+                   "country_code" => "any",
+                   "stream_type" => "audio"
+                 },
+                 %{
+                   "key" => "phone_call/video/#{phone_call.id}",
+                   "country_code" => "any",
+                   "stream_type" => "video"
+                 }
+               ]
+             }
     end
 
-    test "switchboard_video_uri and switchboard_audio_uri params", %{signing_key: signing_key} do
+    test "income direction issues credentials for the pending call with each party's own phone as participant" do
       from = 123
       to = 456
-
-      result =
-        PhoneCalls.connection_credentials(
-          from_host_id: "local",
-          from: from,
-          to_host_id: "local",
-          to: to,
-          direction: "outcome",
-          stream_types: ["audio", "video"]
-        )
-
-      assert {:ok, connection_options} = result
-      assert is_map(connection_options)
-
-      assert %{
-               "switchboard_audio_server_cert_hash" => _,
-               "switchboard_audio_uri" => switchboard_audio_uri,
-               "switchboard_video_server_cert_hash" => _,
-               "switchboard_video_uri" => switchboard_video_uri
-             } = connection_options
-
-      verification_key = %{
-        public_key: signing_key.public_key,
-        algorithm: signing_key.algorithm
-      }
-
-      assert {:ok,
-              %{
-                "room_id" => audio_room_id,
-                "participant_id" => ^from,
-                "host" => "local",
-                "custom_params" => %{
-                  "from" => ^from,
-                  "from_host_id" => "local",
-                  "to" => ^to,
-                  "to_host_id" => "local",
-                  "direction" => "outcome",
-                  "connection_type" => "phone_call",
-                  "stream_type" => "audio",
-                  "called_at" => audio_called_at,
-                  "phone_call_id" => audio_phone_call_id
-                }
-              }} =
-               AuthTokenTestHelper.parse_and_decode_token_from_uri(
-                 switchboard_audio_uri,
-                 verification_key
-               )
-
-      assert audio_room_id == "phone_call/audio/#{audio_called_at}/#{audio_phone_call_id}"
-
-      assert {:ok,
-              %{
-                "room_id" => video_room_id,
-                "participant_id" => ^from,
-                "host" => "local",
-                "custom_params" => %{
-                  "from" => ^from,
-                  "from_host_id" => "local",
-                  "to" => ^to,
-                  "to_host_id" => "local",
-                  "direction" => "outcome",
-                  "connection_type" => "phone_call",
-                  "stream_type" => "video",
-                  "called_at" => video_called_at,
-                  "phone_call_id" => video_phone_call_id
-                }
-              }} =
-               AuthTokenTestHelper.parse_and_decode_token_from_uri(
-                 switchboard_video_uri,
-                 verification_key
-               )
-
-      assert video_room_id == "phone_call/video/#{video_called_at}/#{video_phone_call_id}"
-
-      assert audio_phone_call_id == video_phone_call_id
-      assert audio_called_at == video_called_at
-      assert audio_room_id != video_room_id
-    end
-
-    test "signs each stream type's auth token with the self app's signing key", %{
-      app: app,
-      signing_key: signing_key
-    } do
-      assert {:ok, result} =
-               PhoneCalls.connection_credentials(
-                 from_host_id: "local",
-                 from: 123,
-                 to_host_id: "local",
-                 to: 456,
-                 direction: "outcome",
-                 stream_types: ["video", "audio"]
-               )
-
-      for stream_type <- ["video", "audio"] do
-        uri = result["switchboard_#{stream_type}_uri"]
-        assert {:ok, kid} = AuthTokenTestHelper.kid_from_uri(uri)
-        assert kid == "#{app.id}/#{signing_key.key_id}"
-      end
-    end
-
-    test "income direction returns credentials for the pending call", %{
-      signing_key: signing_key
-    } do
-      from = 123
-      to = 456
-
-      verification_key = %{
-        public_key: signing_key.public_key,
-        algorithm: signing_key.algorithm
-      }
 
       {:ok, outcome_options} =
         PhoneCalls.connection_credentials(
@@ -315,6 +207,8 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
           stream_types: ["video"]
         )
 
+      assert_received {:remote_request, outcome_request}
+
       {:ok, income_options} =
         PhoneCalls.connection_credentials(
           from_host_id: "local",
@@ -325,66 +219,25 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
           stream_types: ["video"]
         )
 
-      assert {:ok, %{"room_id" => outcome_room_id, "participant_id" => ^from}} =
-               AuthTokenTestHelper.parse_and_decode_token_from_uri(
-                 outcome_options["switchboard_video_uri"],
-                 verification_key
-               )
+      assert_received {:remote_request, income_request}
 
-      assert {:ok, %{"room_id" => income_room_id, "participant_id" => ^to}} =
-               AuthTokenTestHelper.parse_and_decode_token_from_uri(
-                 income_options["switchboard_video_uri"],
-                 verification_key
-               )
+      phone_call = Repo.one!(PhoneCall)
 
-      assert outcome_room_id == income_room_id
-    end
+      assert outcome_request.body["participant_id"] == from
+      assert income_request.body["participant_id"] == to
 
-    test "outcome and income uris resolve to the same server per stream type", %{
-      signing_key: signing_key
-    } do
-      from = 123
-      to = 456
-
-      {:ok, outcome_options} =
-        PhoneCalls.connection_credentials(
-          from_host_id: "local",
-          from: from,
-          to_host_id: "local",
-          to: to,
-          direction: "outcome",
-          stream_types: ["audio", "video"]
-        )
-
-      {:ok, income_options} =
-        PhoneCalls.connection_credentials(
-          from_host_id: "local",
-          from: from,
-          to_host_id: "local",
-          to: to,
-          direction: "income",
-          stream_types: ["audio", "video"]
-        )
-
-      verification_key = %{
-        public_key: signing_key.public_key,
-        algorithm: signing_key.algorithm
-      }
-
-      for stream_type <- ["audio", "video"] do
-        uri_key = "switchboard_#{stream_type}_uri"
-
-        assert uri_without_token(outcome_options[uri_key]) ==
-                 uri_without_token(income_options[uri_key])
-
-        assert {:ok, %{"room_id" => room_id}} =
-                 AuthTokenTestHelper.parse_and_decode_token_from_uri(
-                   income_options[uri_key],
-                   verification_key
-                 )
-
-        assert room_id =~ "phone_call/#{stream_type}/"
+      for request <- [outcome_request, income_request] do
+        assert request.body["keys"] == [
+                 %{
+                   "key" => "phone_call/video/#{phone_call.id}",
+                   "country_code" => "any",
+                   "stream_type" => "video"
+                 }
+               ]
       end
+
+      assert outcome_options["switchboard_video_uri"] ==
+               income_options["switchboard_video_uri"]
     end
 
     test "income direction returns error when there is no pending call" do
@@ -491,49 +344,11 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
                )
     end
 
-    test "returns {:error, :service_unavailable} when the self app has no signing key" do
-      app = enabled_app_fixture()
-      api_key_fixture(app)
-      {:ok, _} = StreamService.mark_app_self(app)
-
-      assert {:error, :service_unavailable} =
-               PhoneCalls.connection_credentials(
-                 from_host_id: "local",
-                 from: 123,
-                 to_host_id: "local",
-                 to: 456,
-                 direction: "outcome",
-                 stream_types: ["video"]
-               )
-    end
-
-    test "returns {:error, :service_unavailable} when the signing key fails to decrypt" do
-      app = enabled_app_fixture()
-      api_key_fixture(app)
-      {:ok, _} = StreamService.mark_app_self(app)
-      signing_key = real_signing_key_fixture(app)
-
-      Repo.update_all(
-        from(k in StreamServiceSigningKey, where: k.id == ^signing_key.id),
-        set: [private_key: "not-a-ciphertext"]
-      )
-
-      assert {:error, :service_unavailable} =
-               PhoneCalls.connection_credentials(
-                 from_host_id: "local",
-                 from: 123,
-                 to_host_id: "local",
-                 to: 456,
-                 direction: "outcome",
-                 stream_types: ["video"]
-               )
-    end
-
     test "returns {:error, :service_unavailable} on remote errors" do
       _self_app = self_app_fixture()
 
-      for status <- [400, 401, 500] do
-        stub_connection_info(fn _keys ->
+      for status <- [400, 401, 500, 503] do
+        stub_connection_credentials(fn _body ->
           {status, ~s|{"errors":{"detail":"boom"}}|}
         end)
 
@@ -555,7 +370,6 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
       app = enabled_app_fixture(%{"host" => "http://127.0.0.1:1"})
       api_key_fixture(app)
       {:ok, _} = StreamService.mark_app_self(app)
-      real_signing_key_fixture(app)
 
       assert {:error, :service_unavailable} =
                PhoneCalls.connection_credentials(
@@ -571,7 +385,7 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
     test "returns {:error, detail} when the remote resolution answers 422" do
       _self_app = self_app_fixture()
 
-      stub_connection_info(fn _keys ->
+      stub_connection_credentials(fn _body ->
         {422, ~s|{"errors":{"detail":"No stream server available","country_codes":["us"]}}|}
       end)
 
@@ -585,9 +399,5 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCallsTest do
                  stream_types: ["video"]
                )
     end
-  end
-
-  defp uri_without_token(uri) do
-    uri |> String.split("?") |> hd()
   end
 end

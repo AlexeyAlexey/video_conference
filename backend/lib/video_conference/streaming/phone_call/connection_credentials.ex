@@ -1,10 +1,11 @@
 defmodule VideoConference.Streaming.PhoneCall.ConnectionCredentials do
   @moduledoc """
-  Resolves the per-type stream credentials for a phone call: one
-  `connection-info` key per stream type pinned on the `phone_call_id`,
-  reduced through `Streaming.ConnectionCredentials` into
-  `switchboard_*_uri` / `switchboard_*_server_cert_hash` entries signed
-  with the self app's signing key.
+  Resolves the per-type stream credentials for a phone call by calling
+  the remote `connection-credentials` endpoint on the `self` stream
+  service app — one `keys` entry per stream type pinned on
+  `phone_call/<type>/<phone_call_id>` — adapting each returned entry by
+  its echoed `stream_type` into `switchboard_<type>_uri` /
+  `switchboard_<type>_server_cert_hash` entries.
 
   A remote 422 surfaces as an error detail string; a missing or
   malformed resolved entry, a missing `self` credential, or a transport
@@ -13,89 +14,89 @@ defmodule VideoConference.Streaming.PhoneCall.ConnectionCredentials do
 
   require Logger
 
-  alias VideoConference.Streaming.ConnectionCredentials
-  alias VideoConference.Streaming.ConnectionInfo
+  alias VideoConference.AdminPortal.StreamService
+  alias VideoConference.AdminPortal.StreamService.RestAPI
 
   def execute(
         phone_call_id: phone_call_id,
-        called_at: called_at,
         country_code: country_code,
-        from_host_id: from_host_id,
-        from: from,
-        to_host_id: to_host_id,
-        to: to,
-        direction: direction,
+        participant_id: participant_id,
         stream_types: stream_types
       )
-      when is_binary(country_code) and is_binary(direction) and is_integer(called_at) and
-             is_integer(from) and is_integer(to) and is_list(stream_types) do
+      when is_binary(country_code) and is_integer(participant_id) and
+             is_list(stream_types) do
     keys =
       for type <- stream_types,
-          do: %{key: "#{phone_call_id}/#{type}", country_code: country_code}
+          do: %{
+            key: "phone_call/#{type}/#{phone_call_id}",
+            country_code: country_code,
+            stream_type: type
+          }
 
-    with {:ok, entries, signing_parameters} <- ConnectionInfo.execute(keys),
-         {:ok, credentials} <-
-           build_credentials(
-             entries,
-             phone_call_id,
-             called_at,
-             from_host_id,
-             from,
-             to_host_id,
-             to,
-             direction,
-             stream_types,
-             signing_parameters
-           ) do
+    with {:ok, host, secret} <- self_credential(),
+         {:ok, entries} <- connection_credentials(host, secret, keys, participant_id),
+         {:ok, credentials} <- build_credentials(entries, stream_types) do
       {:ok, credentials}
     end
   end
 
-  defp build_credentials(
-         entries,
-         phone_call_id,
-         called_at,
-         from_host_id,
-         from,
-         to_host_id,
-         to,
-         direction,
-         stream_types,
-         signing_parameters
-       ) do
-    entries_by_key = Map.new(entries, fn entry -> {entry["key"], entry} end)
+  defp self_credential do
+    case StreamService.self_credential() do
+      {:ok, host, secret} ->
+        {:ok, host, secret}
+
+      {:error, error} ->
+        Logger.error("Failed to resolve the self stream service credential: #{inspect(error)}")
+
+        {:error, :service_unavailable}
+    end
+  end
+
+  defp connection_credentials(host, secret, keys, participant_id) do
+    params = %{keys: keys, participant_id: participant_id}
+
+    case RestAPI.connection_credentials(host, secret, params) do
+      {:ok, entries} when is_list(entries) ->
+        {:ok, entries}
+
+      {:error, 422, body} ->
+        {:error, remote_error_detail(body)}
+
+      error ->
+        Logger.error("Connection credentials request failed: #{inspect(error)}")
+
+        {:error, :service_unavailable}
+    end
+  end
+
+  defp build_credentials(entries, stream_types) do
+    entries_by_type = Map.new(entries, &{entry_stream_type(&1), &1})
 
     Enum.reduce_while(stream_types, {:ok, %{}}, fn type, {:ok, acc} ->
-      key = "#{phone_call_id}/#{type}"
+      case entries_by_type[type] do
+        %{"uri" => uri} = entry when is_binary(uri) ->
+          credentials = %{
+            "switchboard_#{type}_uri" => uri,
+            "switchboard_#{type}_server_cert_hash" => entry["cert_hash"]
+          }
 
-      case entries_by_key[key] do
-        %{"url" => url} = entry when is_binary(url) ->
-          {:ok, cred} =
-            ConnectionCredentials.for(
-              connection_type: "phone_call",
-              stream_type: type,
-              from_host_id: from_host_id,
-              from: from,
-              to_host_id: to_host_id,
-              to: to,
-              phone_call_id: phone_call_id,
-              called_at: called_at,
-              direction: direction,
-              host: "local",
-              uri: url,
-              cert_hash: entry["cert_hash"],
-              signing_parameters: signing_parameters
-            )
-
-          {:cont, {:ok, Map.merge(acc, cred)}}
+          {:cont, {:ok, Map.merge(acc, credentials)}}
 
         entry ->
           Logger.error(
-            "Connection info entry for #{inspect(key)} is missing or malformed: #{inspect(entry)}"
+            "Connection credentials entry for stream type #{inspect(type)} is missing or malformed: #{inspect(entry)}"
           )
 
           {:halt, {:error, :service_unavailable}}
       end
     end)
   end
+
+  defp entry_stream_type(%{} = entry), do: entry["stream_type"]
+  defp entry_stream_type(_entry), do: nil
+
+  defp remote_error_detail(%{"errors" => %{"detail" => detail}}) when is_binary(detail),
+    do: detail
+
+  defp remote_error_detail(_body), do: "No stream server available"
 end

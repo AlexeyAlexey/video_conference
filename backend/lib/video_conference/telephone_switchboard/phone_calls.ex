@@ -101,18 +101,16 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCalls do
          {:ok, credentials} <-
            Streaming.PhoneCall.connection_credentials(
              phone_call_id: phone_call.id,
-             called_at: unix_milli(phone_call.called_at),
-             country_code: PhoneCall.country(phone_call),
-             from_host_id: "local",
-             from: from,
-             to_host_id: "local",
-             to: to,
-             direction: direction,
+             country_code: "any",
+             participant_id: participant_id(direction, from, to),
              stream_types: stream_types
            ) do
       {:ok, credentials}
     end
   end
+
+  defp participant_id("outcome", from, _to), do: from
+  defp participant_id("income", _from, to), do: to
 
   defp fetch_or_create_call("outcome", from, to) do
     call_to(%{
@@ -155,12 +153,6 @@ defmodule VideoConference.TelephoneSwitchboard.PhoneCalls do
       phone_call -> {:ok, phone_call}
     end
   end
-
-  defp unix_milli(%DateTime{} = called_at) do
-    DateTime.to_unix(called_at, :millisecond)
-  end
-
-  defp unix_milli(called_at) when is_integer(called_at), do: called_at
 
   defp check_if_not_call_himself(from, to) when from == to do
     {:error, "You are trying to call yourself"}

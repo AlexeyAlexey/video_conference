@@ -123,34 +123,6 @@ defmodule VideoConference.StreamServiceFixtures do
   end
 
   @doc """
-  Stubs the remote connection-info endpoint. `responder` receives the
-  request's "keys" list and returns `{status, body}`; the request is
-  reported to the test process as `{:remote_request, detail}`.
-  """
-  def stub_connection_info(responder) do
-    stub_remote(fn conn ->
-      {:ok, raw_body, conn} = read_body(conn)
-
-      send(
-        self(),
-        {:remote_request,
-         %{
-           method: conn.method,
-           request_path: conn.request_path,
-           x_api_key: get_req_header(conn, "x-api-key"),
-           body: Jason.decode!(raw_body)
-         }}
-      )
-
-      {status, body} = responder.(Jason.decode!(raw_body)["keys"])
-
-      conn
-      |> put_resp_content_type("application/json")
-      |> send_resp(status, body)
-    end)
-  end
-
-  @doc """
   Stubs the remote connection-credentials endpoint. `responder`
   receives the decoded request body and returns `{status, body}`; the
   request is reported to the test process as `{:remote_request,

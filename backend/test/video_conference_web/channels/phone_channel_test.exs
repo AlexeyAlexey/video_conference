@@ -78,7 +78,8 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
       to = 54321
 
       _self_app = self_app_fixture()
-      stub_connection_info(&connection_info_response/1)
+
+      stub_connection_credentials(fn body -> connection_credentials_response(body["keys"]) end)
 
       {:ok, socket} =
         connect(PhoneSocket, %{}, connect_info: %{auth_token: valid_auth_token(outcome_phone)})
@@ -109,7 +110,8 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
       to = 54321
 
       _self_app = self_app_fixture()
-      stub_connection_info(&connection_info_response/1)
+
+      stub_connection_credentials(fn body -> connection_credentials_response(body["keys"]) end)
 
       calling_topic = "phone:#{to}"
 
@@ -153,7 +155,7 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
 
       _self_app = self_app_fixture()
 
-      stub_connection_info(fn _keys ->
+      stub_connection_credentials(fn _body ->
         {422, ~s|{"errors":{"detail":"No stream server available"}}|}
       end)
 
@@ -191,7 +193,8 @@ defmodule VideoConferenceWeb.PhoneChannelTest do
       to = 54321
 
       _self_app = self_app_fixture()
-      stub_connection_info(&connection_info_response/1)
+
+      stub_connection_credentials(fn body -> connection_credentials_response(body["keys"]) end)
 
       create_phone_call(%{from: from, to: to, called_at: DateTime.utc_now()})
 
