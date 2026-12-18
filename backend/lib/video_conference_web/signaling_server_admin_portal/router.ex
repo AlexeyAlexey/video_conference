@@ -28,6 +28,12 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
   end
 
   scope "/", VideoConferenceWeb.SignalingServerAdminPortal do
+    pipe_through [:api, ApiKeyAuth]
+
+    get "/api/signaling-server/public-key", PublicKeyController, :show
+  end
+
+  scope "/", VideoConferenceWeb.SignalingServerAdminPortal do
     pipe_through [:browser, :redirect_if_admin_is_authenticated]
 
     get "/log-in", SessionController, :new
