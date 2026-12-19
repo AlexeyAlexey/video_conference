@@ -1,5 +1,7 @@
 # Video Conference — Docker Compose
 
+It does not work for now, because of the last changes in the code.
+
 Runs the three-app video conference stack in Docker. This directory is part of
 the video conference monorepo — see the [root README](../README.md) for an
 overview of the apps. The compose file builds each app from its sibling
