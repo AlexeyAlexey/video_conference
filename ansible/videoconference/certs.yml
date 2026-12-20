@@ -1,0 +1,4 @@
+- hosts: certs
+
+  roles:
+  - certs

@@ -1,0 +1,18 @@
+[Unit]
+Description=Video conference app
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory={{ app_dir }}/app
+ExecStart={{ app_dir }}/app/bin/video_conference start
+ExecStop={{ app_dir }}/app/bin/video_conference stop
+Restart=on-failure
+EnvironmentFile={{ environment_dir }}/{{ environment_file }}
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=video_conference
+
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,4 @@
+- hosts: stream_server
+
+  roles:
+  - stream_server
