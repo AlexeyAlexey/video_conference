@@ -19,10 +19,10 @@ defmodule VideoConferenceWeb.StreamServerAdminPortal.Router do
     plug :accepts, ["json"]
   end
 
-  scope "/", VideoConferenceWeb.StreamServerAdminPortal do
-    pipe_through [:api, ApiKeyAuth]
+  scope "/api/public", VideoConferenceWeb.StreamServerAdminPortal.Public do
+    pipe_through [:api]
 
-    get "/api/stream-server/public-key", PublicKeyController, :show
+    get "/stream-server/public-key", PublicKeyController, :show
   end
 
   scope "/api/application", VideoConferenceWeb.StreamServerAdminPortal.Applications do

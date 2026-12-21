@@ -3,8 +3,9 @@
 ## Purpose
 
 Exposes a REST API on the stream server admin portal for remote stream
-servers, authenticated by `ssak_` API keys, starting with resolution of
-an application's public key by its key id.
+servers and applications — endpoints are authenticated by
+`ssak_`/`aak_` API keys via `X-API-Key`, except the public key
+endpoint, which is publicly accessible.
 
 ## Requirements
 

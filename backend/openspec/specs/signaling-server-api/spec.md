@@ -3,9 +3,9 @@
 ## Purpose
 
 Authenticates remote callers to the signaling server admin portal's
-REST API by per-server `sigak_` API keys presented in the `X-API-Key`
-header, so every remote-facing endpoint shares one authentication
-mechanism.
+REST API by `sigak_`/`saak_` API keys presented in the `X-API-Key`
+header, so every authenticated endpoint shares one mechanism; the
+public key endpoint is exempt and publicly accessible.
 
 ## Requirements
 

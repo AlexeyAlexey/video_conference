@@ -1,9 +1,9 @@
-defmodule VideoConferenceWeb.SignalingServerAdminPortal.PublicKeyErrorJSON do
+defmodule VideoConferenceWeb.SignalingServerAdminPortal.Public.PublicKeyErrorJSON do
   @moduledoc """
   Renders the `%{errors: %{detail: ...}}` error contract for
   `PublicKeyController` and maps each error to its HTTP status.
-  Status atoms (`:unauthorized`, `:bad_request`, `:not_found`) render
-  their reason phrase.
+  Status atoms (`:bad_request`, `:not_found`) render their reason
+  phrase.
   """
 
   def error(%{error: error}) do
