@@ -1,0 +1,38 @@
+[Unit]
+Description=Video conference backend
+
+[Service]
+Type=simple
+
+# Run as the dedicated app user with a writable HOME (BEAM cookie)
+User=backend
+Environment=HOME=/var/lib/backend
+Environment=ERL_CRASH_DUMP=/var/lib/backend/erl_crash.dump
+
+# Config comes from the root-managed env file
+EnvironmentFile=/etc/backend/backend.env
+
+# Release paths resolve through the `current` symlink
+WorkingDirectory=/opt/backend/current/app
+ExecStart=/opt/backend/current/app/bin/backend start
+ExecStop=/opt/backend/current/app/bin/backend stop
+
+# Bind :443 without running as root
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+# Automatic restart on crash
+Restart=on-failure
+RestartSec=5s
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=backend
+
+# Sandboxing and security (NoNewPrivileges would drop AmbientCapabilities)
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/var/lib/backend
+
+[Install]
+WantedBy=multi-user.target

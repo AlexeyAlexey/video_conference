@@ -1,0 +1,5 @@
+- hosts: backend,stream_server
+  become: true
+
+  roles:
+    - certs

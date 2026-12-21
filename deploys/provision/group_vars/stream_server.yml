@@ -1,0 +1,7 @@
+---
+app_name: stream_server
+app_service: stream_server
+app_extra_groups:
+  - ssl-cert
+ssl_key_path: /etc/ssl/private/server.key
+ssl_cert_path: /etc/ssl/certs/server.crt

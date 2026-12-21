@@ -1,0 +1,26 @@
+# --- Secrets & credentials (never commit) ---
+# ansible-vault password file (referenced by ANSIBLE_VAULT_PASSWORD_FILE)
+.vault_pass
+*.vault_pass
+vault_pass.txt
+
+# Local ansible.cfg overrides that may carry credentials / connection details
+ansible.cfg.local
+*.cfg.local
+
+# --- Inventory with real host IPs / SSH users ---
+hosts
+inventories/
+
+# --- Rendered / generated artifacts ---
+/certs/
+*.crt
+*.key
+*.csr
+*.pem
+
+# --- Editor / OS noise ---
+.vscode/
+.idea/
+*.swp
+.DS_Store

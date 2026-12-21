@@ -1,0 +1,8 @@
+---
+app_home: "/var/lib/{{ app_name }}"
+app_extra_groups: []
+app_directories:
+  - { path: "/opt/{{ app_name }}", owner: "{{ app_name }}", group: "{{ app_name }}", mode: "0750" }
+  - { path: "/opt/{{ app_name }}/releases", owner: "{{ app_name }}", group: "{{ app_name }}", mode: "0750" }
+  - { path: "/etc/{{ app_name }}", owner: root, group: "{{ app_name }}", mode: "0750" }
+  - { path: "/var/lib/{{ app_name }}", owner: "{{ app_name }}", group: "{{ app_name }}", mode: "0750" }

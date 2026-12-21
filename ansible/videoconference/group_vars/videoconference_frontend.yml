@@ -1,5 +1,0 @@
-listen_port: 5173
-ssl_certificate: /home/certs/server.crt
-ssl_certificate_key: /home/certs/server.key
-site_root: /home/video_conference_vite/app
-server_name: "{{ hostvars['videoconference_frontend']['host'] }}"

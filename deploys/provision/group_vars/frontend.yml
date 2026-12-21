@@ -1,0 +1,12 @@
+---
+app_name: frontend
+app_service: frontend
+app_home: /var/www/frontend
+app_directories:
+  - { path: /var/www/frontend, owner: frontend, group: www-data, mode: '0750' }
+  - { path: /etc/frontend, owner: root, group: frontend, mode: '0750' }
+listen_port: 5173
+ssl_certificate: /etc/ssl/certs/server.crt
+ssl_certificate_key: /etc/ssl/private/server.key
+site_root: /var/www/frontend
+server_name: "{{ hostvars['frontend']['host'] }}"

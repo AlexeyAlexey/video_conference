@@ -1,0 +1,68 @@
+---
+# Generation happens once on the control node; each artifact is then pushed
+# only to the hosts that need it.
+
+- name: Create local certs directory
+  ansible.builtin.file:
+    path: "{{ certs_local_dir }}"
+    state: directory
+    mode: "0750"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Generate EC private key (prime256v1) for the media cert
+  community.crypto.openssl_privatekey:
+    path: "{{ certs_local_dir }}/server.key"
+    type: ECC
+    curve: secp256r1
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Generate CSR for the media certificate
+  community.crypto.openssl_csr:
+    path: "{{ certs_local_dir }}/server.csr"
+    privatekey_path: "{{ certs_local_dir }}/server.key"
+    subject:
+      CN: localhost
+    subject_alt_name: "DNS:localhost,IP:127.0.0.1,IP:{{ groups['all'] | map('extract', hostvars, 'host') | join(',IP:') }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Generate self-signed media certificate (12 days, WebTransport pinning limit)
+  community.crypto.x509_certificate:
+    path: "{{ certs_local_dir }}/server.crt"
+    csr_path: "{{ certs_local_dir }}/server.csr"
+    privatekey_path: "{{ certs_local_dir }}/server.key"
+    provider: selfsigned
+    selfsigned_not_after: "+12d"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Ensure ssl-cert group exists
+  ansible.builtin.group:
+    name: ssl-cert
+    state: present
+
+- name: Distribute media certificate
+  ansible.builtin.copy:
+    src: "{{ certs_local_dir }}/server.crt"
+    dest: /etc/ssl/certs/server.crt
+    owner: root
+    group: ssl-cert
+    mode: "0644"
+  when: app_name in media_cert_hosts
+
+- name: Distribute media private key
+  ansible.builtin.copy:
+    src: "{{ certs_local_dir }}/server.key"
+    dest: /etc/ssl/private/server.key
+    owner: root
+    group: ssl-cert
+    mode: "0640"
+  when: app_name in media_cert_hosts
+  no_log: true

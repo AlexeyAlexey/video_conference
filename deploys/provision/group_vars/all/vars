@@ -1,0 +1,2 @@
+---
+admin_ssh_pubkey_path: "{{ lookup('ansible.builtin.env', 'ADMIN_SSH_PUBKEY_PATH', default='~/Documents/certs/lightnode.pub') }}"

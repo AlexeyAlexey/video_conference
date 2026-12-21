@@ -1,0 +1,32 @@
+---
+- name: Create app user
+  ansible.builtin.user:
+    name: "{{ app_name }}"
+    home: "{{ app_home }}"
+    shell: /bin/bash
+    groups: "{{ app_extra_groups }}"
+    append: true
+
+- name: Install admin public key
+  ansible.posix.authorized_key:
+    user: "{{ app_name }}"
+    key: "{{ lookup('ansible.builtin.file', admin_ssh_pubkey_path) }}"
+    state: present
+
+- name: Create app directory tree
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop: "{{ app_directories }}"
+
+- name: Install scoped sudoers rule
+  ansible.builtin.template:
+    src: deploy-sudoers.j2
+    dest: "/etc/sudoers.d/deploy-{{ app_name }}"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: "visudo -cf %s"

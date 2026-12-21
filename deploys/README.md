@@ -1,0 +1,114 @@
+# Deploys
+
+Ansible project + release scripts that deploy the videoconference stack onto
+Ubuntu/Debian hosts using FHS paths and per-app users. Each app slot
+(`backend`, `stream_server`, `signaling_server`, `frontend`) gets its own
+deploy/runtime user; services no longer run as root.
+
+## Layout
+
+- `provision/` — the Ansible project (run all `ansible-playbook` commands
+  from inside it):
+  - `hosts` — inventory, one host per app slot group
+  - `group_vars/<slot>/` — per-slot config incl. vault secrets via the
+    `vars`/`vault` indirection; `group_vars/all/vars` holds only the shared
+    `admin_ssh_pubkey_path`
+  - `provision.yml`, `certs.yml`, `backend.yml`, `site.yml` — playbooks
+  - `roles/users`, `roles/certs`, `roles/backend` — roles
+  - `certs/` — TLS material generated on the control node (gitignored)
+- `scripts/` — release lifecycle helpers (run from this directory)
+
+## Prerequisites
+
+- ansible-core plus the `community.crypto` and `ansible.posix` collections on
+  the control node, and `python3-cryptography`
+- root SSH access to each target host (`ansible_user=root` in
+  `provision/hosts`)
+- `ANSIBLE_VAULT_PASSWORD_FILE` pointing at the vault password file
+- Docker on the control node (release builds)
+- the deploy admin pubkey at `admin_ssh_pubkey_path` — an input var resolved
+  from the `ADMIN_SSH_PUBKEY_PATH` env var (or `-e admin_ssh_pubkey_path=...`),
+  default `~/Documents/certs/lightnode.pub`
+
+## Provision and configure
+
+Order matters — provisioning creates the users and dirs that certs and the
+backend role rely on, and certs must run before backend so the media cert
+paths in the env file resolve. All ansible commands run from `provision/`:
+
+```bash
+cd provision
+ansible-playbook -i hosts provision.yml   # app users, FHS dirs, sudoers
+ansible-playbook -i hosts certs.yml       # generate on control node, distribute
+ansible-playbook -i hosts backend.yml     # /etc/backend/backend.env + backend.service
+```
+
+or run everything at once:
+
+```bash
+ansible-playbook -i hosts site.yml        # from provision/
+```
+
+## Deploy a release
+
+```bash
+scripts/gen_release.sh ../backend /tmp/releases        # run from deploys/
+scripts/push_release.sh backend <host-ip> /tmp/releases <timestamp>
+scripts/switch_release.sh backend <host-ip> <timestamp>
+```
+
+`push_release.sh`/`switch_release.sh` authenticate as `backend@<host>` with the
+admin key — no root SSH. The switch flips `/opt/backend/current`, runs
+`bin/migrate` with `/etc/backend/backend.env` loaded, then
+`sudo systemctl restart backend` via the scoped sudoers rule. Rollback:
+re-run `switch_release.sh` with an older timestamp.
+
+## Cert renewal (12-day media cert)
+
+The self-signed media cert must stay ≤13 days for WebTransport
+`serverCertificateHashes` pinning. To renew:
+
+```bash
+ansible-playbook -i hosts certs.yml      # from provision/
+ansible-playbook -i hosts backend.yml
+```
+
+then restart services that read the cert (`sudo systemctl restart backend`
+as the app user, likewise for stream_server). No automatic renewal yet.
+
+> **Deferred:** cert hashes handed to WebTransport clients come from the
+> stream server records in the backend's admin DB, not from the environment.
+> How stream_server's cert hash gets refreshed on renewal is deferred to the
+> stream_server deploy change.
+
+## Legacy cleanup on hosts (one-time, manual)
+
+The old `/home/*` layout and root-run units are not removed automatically:
+
+```bash
+systemctl disable --now video_conference http3_server
+rm /etc/systemd/system/video_conference.service /etc/systemd/system/http3_server.service
+rm -rf /home/certs /home/env /home/video_conference /home/video_conference_db \
+       /home/http3_server /home/video_conference_vite
+```
+
+## Adding another app
+
+1. Add the host to `provision/hosts` under a group named for the slot
+   (`ansible_host`, `host`, `ansible_user=root`).
+2. Create `provision/group_vars/<slot>.yml` with `app_name`/`app_service` (plus
+   overrides: `app_extra_groups`, `app_home`, `app_directories`).
+3. If it terminates TLS, add the slot to `media_cert_hosts` in
+   `roles/certs/defaults/main.yml` and to the `certs.yml` play hosts.
+4. Write `roles/<slot>/` rendering `/etc/<slot>/<slot>.env` and
+   `/etc/systemd/system/<slot>.service`.
+5. Add `<slot>.yml` and import it in `site.yml`.
+6. Run `provision.yml`, then `certs.yml`, then `<slot>.yml`.
+
+`signaling_server` has no Dockerfile/`rel/` overlays yet — release tooling
+for it is a prerequisite for its future deploy change.
+
+## Multi-host
+
+Each slot group maps to its own `ansible_host`; nothing assumes a shared
+filesystem — certs are generated once on the control node and copied per host.

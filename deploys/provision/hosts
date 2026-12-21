@@ -1,0 +1,11 @@
+[backend]
+backend ansible_host=130.94.29.85 host=130.94.29.85 host_port=443 ansible_user=root
+
+[stream_server]
+stream_server ansible_host=130.94.29.85 host=130.94.29.85 host_port=4433 ansible_user=root
+
+[signaling_server]
+signaling_server ansible_host=130.94.29.85 host=130.94.29.85 ansible_user=root
+
+[frontend]
+frontend ansible_host=130.94.29.85 host=130.94.29.85 ansible_user=root

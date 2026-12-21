@@ -1,0 +1,15 @@
+---
+app_name: backend
+app_service: backend
+app_extra_groups:
+  - ssl-cert
+ssl_key_path: /etc/ssl/private/server.key
+ssl_cert_path: /etc/ssl/certs/server.crt
+database_dir: /var/lib/backend
+database_name: prod.db
+stream_server_admin_database_name: stream_server_admin.db
+signaling_server_admin_database_name: signaling_server_admin.db
+signaling_server_socket_scheme: wss
+jwt_secret: '{{ vault_jwt_secret }}'
+secret_key_base: '{{ vault_secret_key_base }}'
+secret_key_to_encrypt_private_key: '{{ vault_secret_key_to_encrypt_private_key }}'

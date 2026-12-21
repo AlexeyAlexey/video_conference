@@ -1,1 +1,1 @@
-call "%~dp0\video_conference" eval VideoConference.Release.migrate
+call "%~dp0\backend" eval VideoConference.Release.migrate
