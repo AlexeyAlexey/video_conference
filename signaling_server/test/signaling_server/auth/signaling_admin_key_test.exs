@@ -20,11 +20,9 @@ defmodule SignalingServer.Auth.SignalingAdminKeyTest do
     Req.Test.stub(@stub, fn conn ->
       conn = Plug.Conn.fetch_query_params(conn)
 
-      assert conn.query_params["public_key_id"] == "key-1"
+      assert conn.query_params["id"] == "key-1"
 
-      assert Plug.Conn.get_req_header(conn, "x-api-key") == [
-               Application.fetch_env!(:signaling_server, :signaling_admin_api_key)
-             ]
+      assert Plug.Conn.get_req_header(conn, "x-api-key") == []
 
       Req.Test.json(conn, %{"key" => "PUBLIC_PEM", "algorithm" => "RS256"})
     end)

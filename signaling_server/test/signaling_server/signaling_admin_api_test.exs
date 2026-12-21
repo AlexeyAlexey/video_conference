@@ -16,18 +16,16 @@ defmodule SignalingServer.SignalingAdminAPITest do
     :ok
   end
 
-  test "requests the public-key path with public_key_id param and x-api-key header" do
+  test "requests the public public-key path with id param and no x-api-key header" do
     Req.Test.stub(@stub, fn conn ->
       conn = Plug.Conn.fetch_query_params(conn)
 
       assert conn.request_path ==
-               "/signaling-server-admin/api/signaling-server/public-key"
+               "/signaling-server-admin/api/public/signaling-server/public-key"
 
-      assert conn.query_params["public_key_id"] == "key-1"
+      assert conn.query_params["id"] == "key-1"
 
-      assert Plug.Conn.get_req_header(conn, "x-api-key") == [
-               Application.fetch_env!(:signaling_server, :signaling_admin_api_key)
-             ]
+      assert Plug.Conn.get_req_header(conn, "x-api-key") == []
 
       Req.Test.json(conn, %{"key" => "PUBLIC_PEM", "algorithm" => "RS256"})
     end)

@@ -20,12 +20,11 @@ if System.get_env("PHX_SERVER") do
   config :signaling_server, SignalingServerWeb.Endpoint, server: true
 end
 
-# Signaling admin portal connection and this server's host binding — all three
-# are required. `SIGNALING_ADMIN_URL` locates the portal that serves join-token
-# public keys (fetched by `kid`), `SIGNALING_ADMIN_API_KEY` is this server's
-# `sigak_` credential, and `SIGNALING_SERVER_HOST` is the value join tokens'
-# `host` claim is checked against. Without them no join can be authorized, so
-# the app refuses to boot.
+# Signaling admin portal connection and this server's host binding — both are
+# required. `SIGNALING_ADMIN_URL` locates the portal that serves join-token
+# public keys (fetched by `kid` from the unauthenticated public endpoint), and
+# `SIGNALING_SERVER_HOST` is the value join tokens' `host` claim is checked
+# against. Without them no join can be authorized, so the app refuses to boot.
 required_env = fn var ->
   case System.fetch_env!(var) do
     "" -> raise "environment variable #{var} is empty."
@@ -35,7 +34,6 @@ end
 
 config :signaling_server,
   signaling_admin_url: required_env.("SIGNALING_ADMIN_URL"),
-  signaling_admin_api_key: required_env.("SIGNALING_ADMIN_API_KEY"),
   signaling_server_host: required_env.("SIGNALING_SERVER_HOST")
 
 if config_env() == :prod do
