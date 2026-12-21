@@ -27,11 +27,9 @@ defmodule SignalingServer.SharedLink.TokenTest do
     Req.Test.stub(@stub, fn conn ->
       conn = Plug.Conn.fetch_query_params(conn)
 
-      assert conn.query_params["public_key_id"] == kid
+      assert conn.query_params["id"] == kid
 
-      assert Plug.Conn.get_req_header(conn, "x-api-key") == [
-               Application.fetch_env!(:signaling_server, :signaling_admin_api_key)
-             ]
+      assert Plug.Conn.get_req_header(conn, "x-api-key") == []
 
       send(self(), {:public_key_fetched, kid})
 

@@ -32,17 +32,24 @@ with a non-binary `kid`, SHALL be rejected.
   not split — and resolution succeeds or fails on that whole value
 
 ### Requirement: Fetch public keys from the stream server admin portal
-The system SHALL request the public key from the admin portal's
-stream-server public-key endpoint, passing the public key id as the
-`public_key_id` query parameter and the configured stream server API
-key in the `X-API-Key` header. The response's `key` and `algorithm`
-fields SHALL be used for signature verification.
+The system SHALL request the public key from the admin portal's public
+stream-server endpoint —
+`GET /stream-server-admin/api/public/stream-server/public-key` —
+passing the public key id as the `id` query parameter. The request
+carries no credential header; the endpoint is unauthenticated. The
+response's `key` and `algorithm` fields SHALL be used for signature
+verification.
 
 #### Scenario: successful fetch returns key material
 - **WHEN** the portal responds 200 with a `key` and `algorithm` for
-  the requested `public_key_id`
+  the requested `id`
 - **THEN** the system uses that key material and algorithm to verify
   the token
+
+#### Scenario: request carries no credential
+- **WHEN** the system requests a public key from the portal
+- **THEN** the request includes no `X-API-Key` or other credential
+  header
 
 #### Scenario: portal error rejects the connection
 - **WHEN** the portal responds with a non-200 status or is
@@ -131,38 +138,3 @@ claim, and SHALL NOT fall back to environment-variable public keys.
 - **WHEN** a connection presents a token with a `host` claim and no
   `kid` header
 - **THEN** the connection is rejected
-
-### Requirement: Source the stream server API key from a reload-free location
-The system SHALL resolve the secret sent in the `X-API-Key` header from
-`STREAM_ADMIN_API_KEY_FILE` — a file whose trimmed content is re-read on
-a short refresh interval — when that variable is set, and from the
-`STREAM_ADMIN_API_KEY` environment variable otherwise. A periodic
-re-read that fails or yields empty content SHALL keep the previous key,
-and a source that is missing, unreadable, or empty at boot SHALL prevent
-startup.
-
-#### Scenario: key read from file at boot
-- **WHEN** `STREAM_ADMIN_API_KEY_FILE` points to a readable file
-- **THEN** the file's trimmed content is sent as the `X-API-Key` secret
-
-#### Scenario: rotated key is picked up without restart
-- **WHEN** the file's content changes while the server is running
-- **THEN** portal requests use the new key within the refresh interval
-
-#### Scenario: unreadable or empty file keeps the previous key
-- **WHEN** a periodic re-read of the file fails or yields only
-  whitespace
-- **THEN** the previous key remains in use and a warning is logged
-
-#### Scenario: missing or empty file at boot prevents startup
-- **WHEN** the configured file does not exist or is empty at startup
-- **THEN** the application fails to boot
-
-#### Scenario: file source takes precedence over the env var
-- **WHEN** both `STREAM_ADMIN_API_KEY_FILE` and
-  `STREAM_ADMIN_API_KEY` are set
-- **THEN** the file is the source
-
-#### Scenario: env var is the fallback source
-- **WHEN** `STREAM_ADMIN_API_KEY_FILE` is unset
-- **THEN** `STREAM_ADMIN_API_KEY` provides the secret

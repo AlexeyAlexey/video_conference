@@ -3,101 +3,127 @@
 ## Purpose
 
 Authenticates remote callers to the signaling server admin portal's
-REST API by per-server `sigak_` API keys presented in the `X-API-Key`
-header, so every remote-facing endpoint shares one authentication
-mechanism.
+REST API by `sigak_`/`saak_` API keys presented in the `X-API-Key`
+header, so every authenticated endpoint shares one mechanism; the
+public key endpoint is exempt and publicly accessible.
 
 ## Requirements
 
 ### Requirement: API key authentication via X-API-Key
 
-Requests to the signaling server API SHALL present an API key secret in
-the `X-API-Key` header. The system SHALL dispatch on the secret's
-`env_prefix` to select the credential table (`"sigak"` for signaling
-server API keys, `"saak"` for application API keys), look the credential
-up by its stored `prefix`, verify the presented secret against the
-stored hash, and require the credential to be enabled. For an `saak_`
-credential the lookup SHALL also require the credential's owning
-application to be enabled; a key on a disabled application SHALL be
-indistinguishable from an unknown prefix. Requests failing any of
-these steps SHALL be rejected with 401 and a JSON error body.
+Requests to authenticated endpoints of the signaling server API SHALL
+present an API key secret in the `X-API-Key` header — the public key
+endpoint is exempt and requires no credentials. The system SHALL
+dispatch on the secret's `env_prefix` to select the credential table
+(`"sigak"` for signaling server API keys, `"saak"` for application API
+keys), look the credential up by its stored `prefix`, verify the
+presented secret against the stored hash, and require the credential to
+be enabled. For an `saak_` credential the lookup SHALL also require the
+credential's owning application to be enabled; a key on a disabled
+application SHALL be indistinguishable from an unknown prefix. Requests
+failing any of these steps SHALL be rejected with 401 and a JSON error
+body.
 
 #### Scenario: Valid enabled credential authenticates
 
-- **WHEN** a request presents an `X-API-Key` secret whose prefix matches an enabled signaling server or application API key and whose secret verifies
-- **THEN** the request is authenticated as that credential's signaling server or application
+- **WHEN** a request to an authenticated endpoint presents an
+  `X-API-Key` secret whose prefix matches an enabled signaling server
+  or application API key and whose secret verifies
+- **THEN** the request is authenticated as that credential's signaling
+  server or application
 
 #### Scenario: Application credential authenticates as the application
 
-- **WHEN** a request presents an `X-API-Key` secret whose `saak` prefix matches an enabled application API key and whose secret verifies
+- **WHEN** a request to an authenticated endpoint presents an
+  `X-API-Key` secret whose `saak` prefix matches an enabled application
+  API key and whose secret verifies
 - **THEN** the request is authenticated as that key's application
 
 #### Scenario: Application credential on a disabled application rejected
 
-- **WHEN** a request presents a valid `saak_` secret whose owning application is disabled
-- **THEN** the request is rejected with 401, indistinguishable from an unknown prefix
+- **WHEN** a request to an authenticated endpoint presents a valid
+  `saak_` secret whose owning application is disabled
+- **THEN** the request is rejected with 401, indistinguishable from an
+  unknown prefix
 
 #### Scenario: Missing or malformed header
 
-- **WHEN** a request has no `X-API-Key` header or a secret that does not match the `env_prefix <> "_" <> prefix_id <> "_" <> random` structure
+- **WHEN** a request to an authenticated endpoint has no `X-API-Key`
+  header or a secret that does not match the `env_prefix <> "_" <>
+  prefix_id <> "_" <> random` structure
 - **THEN** the request is rejected with 401
 
 #### Scenario: Unknown prefix rejected
 
-- **WHEN** a request presents a secret whose `env_prefix <> "_" <> prefix_id` prefix matches no stored credential
+- **WHEN** a request to an authenticated endpoint presents a secret
+  whose `env_prefix <> "_" <> prefix_id` prefix matches no stored
+  credential
 - **THEN** the request is rejected with 401
 
 #### Scenario: Wrong secret rejected
 
-- **WHEN** a request presents a secret whose prefix matches a stored credential but whose secret fails hash verification
+- **WHEN** a request to an authenticated endpoint presents a secret
+  whose prefix matches a stored credential but whose secret fails hash
+  verification
 - **THEN** the request is rejected with 401
 
 #### Scenario: Disabled credential rejected
 
-- **WHEN** a request presents a valid secret for a credential whose `enabled` flag is false
+- **WHEN** a request to an authenticated endpoint presents a valid
+  secret for a credential whose `enabled` flag is false
 - **THEN** the request is rejected with 401
 
 #### Scenario: Unrecognized env_prefix rejected
 
-- **WHEN** a request presents a secret with an `env_prefix` other than `sigak` or `saak`
+- **WHEN** a request to an authenticated endpoint presents a secret
+  with an `env_prefix` other than `sigak` or `saak`
 - **THEN** the request is rejected with 401
 
 #### Scenario: Failures are indistinguishable
 
-- **WHEN** a request is rejected for a missing header, a malformed secret, an unknown prefix, a disabled credential, a credential on a disabled application, or a wrong secret
-- **THEN** every rejection returns the same 401 status and JSON error body, so the failure reason cannot be distinguished
+- **WHEN** a request to an authenticated endpoint is rejected for a
+  missing header, a malformed secret, an unknown prefix, a disabled
+  credential, a credential on a disabled application, or a wrong secret
+- **THEN** every rejection returns the same 401 status and JSON error
+  body, so the failure reason cannot be distinguished
 
-### Requirement: Public key endpoint accepts signaling server credentials only
+### Requirement: Public key endpoint is publicly accessible
 
-The public key endpoint SHALL accept only `sigak_` credentials. A request
-authenticated with an `saak_` credential SHALL be rejected with 401, even
-when the credential itself is valid and enabled.
+The public key endpoint SHALL be reachable without credentials — no
+`X-API-Key` header is required. Any `X-API-Key` header sent SHALL be
+ignored: a request carrying a malformed or invalid secret receives the
+same response as one carrying none.
 
-#### Scenario: Application credential rejected
+#### Scenario: Unauthenticated request succeeds
 
-- **WHEN** a request to the public key endpoint presents a valid enabled
-  `saak_` secret
-- **THEN** the request is rejected with 401
+- **WHEN** a request to the public key endpoint presents no credentials
+  and names an enabled, non-deleted signing key by its record id
+- **THEN** the response is 200 with the key's public material
+
+#### Scenario: X-API-Key header ignored
+
+- **WHEN** a request to the public key endpoint presents a malformed or
+  invalid `X-API-Key` secret
+- **THEN** the request is processed as if no header had been sent
 
 ### Requirement: Public key resolution by key id
 
-Given a `public_key_id` param, the endpoint SHALL return the stored
-public key material for the enabled, non-deleted signing key record
-whose id equals `public_key_id`, as a JSON body containing
-`public_key_id`, `key`, and `algorithm` — the algorithm tells the
-signaling server which JWT `alg` the key enforces. A missing or malformed
-`public_key_id` SHALL be rejected with 400.
+Given an `id` param, the endpoint SHALL return the stored public key
+material for the enabled, non-deleted signing key record whose id
+equals `id`, as a JSON body containing `id`, `key`, and `algorithm` —
+the algorithm tells the signaling server which JWT `alg` the key
+enforces. A missing or malformed `id` SHALL be rejected with 400.
 
 #### Scenario: Key returned
 
-- **WHEN** an authenticated signaling server requests an enabled,
-  non-deleted signing key by its record id
-- **THEN** the response is 200 with `public_key_id`, the stored `key`
-  material, and the key's `algorithm`
+- **WHEN** a caller requests an enabled, non-deleted signing key by its
+  record id
+- **THEN** the response is 200 with `id`, the stored `key` material,
+  and the key's `algorithm`
 
 #### Scenario: Malformed param rejected
 
-- **WHEN** `public_key_id` is missing or not a UUID
+- **WHEN** `id` is missing or not a UUID
 - **THEN** the response is 400
 
 ### Requirement: Key not-found semantics
@@ -108,12 +134,10 @@ indistinguishable from missing ones.
 
 #### Scenario: Unknown key id
 
-- **WHEN** an authenticated request names a `public_key_id` that does
-  not exist
+- **WHEN** a request names an `id` that does not exist
 - **THEN** the response is 404
 
 #### Scenario: Disabled or deleted key
 
-- **WHEN** an authenticated request names a disabled or soft-deleted
-  key
+- **WHEN** a request names a disabled or soft-deleted key
 - **THEN** the response is 404

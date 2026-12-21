@@ -65,7 +65,7 @@ StreamServer.Application (OTP Application)
 2. `SessionParameters.parse/1` extracts query params including `auth_token`
 3. `AuthUserConnection.auth/1` reads the `kid` header (a bare public key id) via `Joken.peek_header/1` — tokens without a `kid` are rejected; the value is used verbatim, never split
 4. The public key is resolved from `StreamServer.Auth.PublicKeyCache` (ETS, 60s TTL) or fetched from the admin portal via `StreamServer.Auth.StreamAdminKey.fetch/1`:
-   `GET {STREAM_ADMIN_URL}/stream-server-admin/api/stream-server/public-key?public_key_id=...` with the `X-API-Key: STREAM_ADMIN_API_KEY` header
+   `GET {STREAM_ADMIN_URL}/stream-server-admin/api/public/stream-server/public-key?id=...` — a public endpoint, no credential header is sent
 5. `AuthToken.verify_token/3` verifies the signature using the algorithm the portal declares for the key (`RS256`, `ES256`, `EdDSA`, ...), not a hardcoded one
 6. `ConnectionHandler.handle_session/1` namespaces the session `room_id`: `application_id/room_id` — the verified `application_id` claim prefixes the claim's `room_id`, isolating PubSub topics per application; `application_id` is also kept as a session attribute
 
@@ -114,8 +114,6 @@ PORT=4433
 SSL_KEY_PATH=/path/to/server.key
 SSL_CERT_PATH=/path/to/server.crt
 STREAM_ADMIN_URL="http://localhost:4000"  # Backend base URL hosting the stream server admin portal
-STREAM_ADMIN_API_KEY="ssak_..."           # Stream-server API key issued by the portal
-STREAM_ADMIN_API_KEY_FILE=/path/to/key    # Optional alternative: read the key from a file, re-read every 10s — rotation needs no restart (see Auth.AdminApiKey)
 ```
 
 ### Certificate Requirements

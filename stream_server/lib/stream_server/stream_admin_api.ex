@@ -1,20 +1,17 @@
 defmodule StreamServer.StreamAdminAPI do
   require Logger
 
-  alias StreamServer.Auth.AdminApiKey
-
-  @public_key_path "/stream-server-admin/api/stream-server/public-key"
+  @public_key_path "/stream-server-admin/api/public/stream-server/public-key"
 
   def fetch_public_key(key_id) do
-    get(@public_key_path, public_key_id: key_id)
+    get(@public_key_path, id: key_id)
   end
 
   defp get(path, params) do
     opts =
       [
         url: base_url() <> path,
-        params: params,
-        headers: [{"x-api-key", api_key()}]
+        params: params
       ]
       |> Keyword.merge(req_opts())
 
@@ -37,8 +34,6 @@ defmodule StreamServer.StreamAdminAPI do
   end
 
   defp base_url, do: System.fetch_env!("STREAM_ADMIN_URL")
-
-  defp api_key, do: AdminApiKey.get()
 
   defp req_opts, do: Application.get_env(:stream_server, :stream_admin_req_opts, [])
 end

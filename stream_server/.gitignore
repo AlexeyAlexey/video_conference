@@ -25,5 +25,4 @@ http3_server-*.tar
 .env
 draft.md
 .env.test
-ssak_key
 

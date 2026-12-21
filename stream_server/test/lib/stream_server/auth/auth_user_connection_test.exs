@@ -2,10 +2,13 @@ defmodule StreamServer.AuthUserConnectionTest do
   use ExUnit.Case, async: false
 
   alias StreamServer.{AuthUserConnection, AuthToken, TestKeys}
+  alias StreamServer.Auth.PublicKeyCache
 
   @stub __MODULE__.PortalStub
 
   setup do
+    :ets.delete_all_objects(PublicKeyCache)
+
     Application.put_env(:stream_server, :stream_admin_req_opts,
       plug: {Req.Test, @stub},
       retry: false
@@ -98,7 +101,7 @@ defmodule StreamServer.AuthUserConnectionTest do
       )
 
     assert {:ok, _} = AuthUserConnection.auth(auth_token)
-    assert_received {:portal_params, %{"public_key_id" => "app-7/key-1"} = params}
+    assert_received {:portal_params, %{"id" => "app-7/key-1"} = params}
     refute Map.has_key?(params, "application_id")
   end
 

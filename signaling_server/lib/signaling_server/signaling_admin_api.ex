@@ -1,18 +1,17 @@
 defmodule SignalingServer.SignalingAdminAPI do
   require Logger
 
-  @public_key_path "/signaling-server-admin/api/signaling-server/public-key"
+  @public_key_path "/signaling-server-admin/api/public/signaling-server/public-key"
 
   def fetch_public_key(key_id) do
-    get(@public_key_path, public_key_id: key_id)
+    get(@public_key_path, id: key_id)
   end
 
   defp get(path, params) do
     opts =
       [
         url: base_url() <> path,
-        params: params,
-        headers: [{"x-api-key", api_key()}]
+        params: params
       ]
       |> Keyword.merge(req_opts())
 
@@ -35,8 +34,6 @@ defmodule SignalingServer.SignalingAdminAPI do
   end
 
   defp base_url, do: Application.fetch_env!(:signaling_server, :signaling_admin_url)
-
-  defp api_key, do: Application.fetch_env!(:signaling_server, :signaling_admin_api_key)
 
   defp req_opts, do: Application.get_env(:signaling_server, :signaling_admin_req_opts, [])
 end

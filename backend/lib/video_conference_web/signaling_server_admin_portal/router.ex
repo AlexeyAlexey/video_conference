@@ -27,10 +27,10 @@ defmodule VideoConferenceWeb.SignalingServerAdminPortal.Router do
          :show
   end
 
-  scope "/", VideoConferenceWeb.SignalingServerAdminPortal do
-    pipe_through [:api, ApiKeyAuth]
+  scope "/api/public", VideoConferenceWeb.SignalingServerAdminPortal.Public do
+    pipe_through [:api]
 
-    get "/api/signaling-server/public-key", PublicKeyController, :show
+    get "/signaling-server/public-key", PublicKeyController, :show
   end
 
   scope "/", VideoConferenceWeb.SignalingServerAdminPortal do

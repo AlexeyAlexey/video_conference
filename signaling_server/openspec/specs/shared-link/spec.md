@@ -135,15 +135,15 @@ with a non-binary `kid`, SHALL be rejected.
   not split — and resolution succeeds or fails on that whole value
 
 ### Requirement: Fetch public keys from the signaling server admin portal
-The system SHALL request the public key from the admin portal's
+The system SHALL request the public key from the admin portal's public
 signaling-server public-key endpoint, passing the public key id as the
-`public_key_id` query parameter and the configured signaling server API
-key in the `X-API-Key` header. The response's `key` and `algorithm`
-fields SHALL be used for signature verification.
+`id` query parameter and sending no authentication header — the endpoint
+is unauthenticated. The response's `key` and `algorithm` fields SHALL be
+used for signature verification.
 
 #### Scenario: successful fetch returns key material
 - **WHEN** the portal responds 200 with a `key` and `algorithm` for
-  the requested `public_key_id`
+  the requested `id`
 - **THEN** the system uses that key material and algorithm to verify
   the token
 
@@ -218,20 +218,15 @@ to an environment-variable public key.
   is otherwise well-formed under the old claim layout
 - **THEN** the join is rejected
 
-### Requirement: Connection configuration is required at boot
-The system SHALL require `SIGNALING_ADMIN_URL`,
-`SIGNALING_ADMIN_API_KEY`, and `SIGNALING_SERVER_HOST` to be set; a
-missing or empty value at boot SHALL prevent startup. The admin URL
-locates the portal, the API key authenticates this server as a
-signaling-server credential, and the server host is the value join
-tokens' `host` claim is checked against.
+### Requirement: Portal connection configuration is required at boot
+The system SHALL require `SIGNALING_ADMIN_URL` and
+`SIGNALING_SERVER_HOST` to be set; a missing or empty value at boot
+SHALL prevent startup. The admin URL locates the portal that serves
+public keys, and the server host is the value join tokens' `host` claim
+is checked against.
 
 #### Scenario: missing admin URL prevents startup
 - **WHEN** `SIGNALING_ADMIN_URL` is unset or empty at boot
-- **THEN** the application fails to start
-
-#### Scenario: missing API key prevents startup
-- **WHEN** `SIGNALING_ADMIN_API_KEY` is unset or empty at boot
 - **THEN** the application fails to start
 
 #### Scenario: missing server host prevents startup
