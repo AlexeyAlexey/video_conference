@@ -21,8 +21,8 @@ defmodule StreamServer.Auth.StreamAdminKeyTest do
       conn = Plug.Conn.fetch_query_params(conn)
 
       refute Map.has_key?(conn.query_params, "application_id")
-      assert conn.query_params["public_key_id"] == "key-1"
-      assert Plug.Conn.get_req_header(conn, "x-api-key") == ["ssak_test_key"]
+      assert conn.query_params["id"] == "key-1"
+      assert Plug.Conn.get_req_header(conn, "x-api-key") == []
 
       Req.Test.json(conn, %{"key" => "PUBLIC_PEM", "algorithm" => "RS256"})
     end)

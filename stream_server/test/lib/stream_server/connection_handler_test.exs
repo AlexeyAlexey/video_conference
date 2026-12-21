@@ -6,10 +6,13 @@ defmodule StreamServer.ConnectionHandlerTest do
   alias StreamServer.ConnectionHandler
   alias StreamServer.AuthToken
   alias StreamServer.TestKeys
+  alias StreamServer.Auth.PublicKeyCache
 
   @stub __MODULE__.PortalStub
 
   setup do
+    :ets.delete_all_objects(PublicKeyCache)
+
     Application.put_env(:stream_server, :stream_admin_req_opts,
       plug: {Req.Test, @stub},
       retry: false
