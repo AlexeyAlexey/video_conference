@@ -15,7 +15,7 @@ host. The user SHALL authenticate by SSH key only; no password login.
 
 #### Scenario: User created with deploy key
 - **WHEN** the provisioning playbook runs against a host with an app slot
-  assigned and `admin_pubkey_path` points at a readable public key file
+  assigned and `admin_ssh_pubkey_path` points at a readable public key file
 - **THEN** the app user exists and its `~/.ssh/authorized_keys` contains that
   public key
 

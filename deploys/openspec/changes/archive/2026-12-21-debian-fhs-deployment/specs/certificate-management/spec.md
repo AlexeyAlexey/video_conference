@@ -2,9 +2,9 @@
 
 ## Purpose
 
-Produces the self-signed TLS material and JWT keys the stack needs on the
-control node, and delivers each piece only to the hosts that use it, so apps
-may live on different servers.
+Produces the self-signed TLS material the stack needs on the control node,
+and delivers each piece only to the hosts that use it, so apps may live on
+different servers.
 
 ## ADDED Requirements
 
@@ -27,26 +27,15 @@ of at most 13 days, per the browser `serverCertificateHashes` requirement.
 - **THEN** its not-after date is 12 days or fewer from issuance
 
 ### Requirement: Scoped distribution
-Private keys SHALL be delivered only to hosts whose app terminates TLS or
-signs tokens with them. Public material (certs, public keys) MAY go wherever
-needed. Certs SHALL land under `/etc/ssl/certs/` and keys under
-`/etc/ssl/private/` with group `ssl-cert` (or under `/etc/<app>/` with
-equivalent restrictions).
+Private keys SHALL be delivered only to hosts whose app terminates TLS.
+Public material (certs) MAY go wherever needed. Certs SHALL land under
+`/etc/ssl/certs/` and keys under `/etc/ssl/private/` with group `ssl-cert`
+(or under `/etc/<app>/` with equivalent restrictions).
 
 #### Scenario: Key stays on its host
 - **WHEN** the media key and cert are distributed
 - **THEN** the private key exists only on hosts whose service reads it, owned
   `root:ssl-cert` mode `0640`
-
-### Requirement: Cert hash availability
-The SHA-256 fingerprint of the media certificate SHALL be derivable during the
-backend deployment so `HTTP3_SERVER_CERT_HASH` can be rendered into the
-backend env file.
-
-#### Scenario: Hash rendered into env
-- **WHEN** the backend env file is rendered on the backend host
-- **THEN** `HTTP3_SERVER_CERT_HASH` equals the SHA-256 fingerprint of the
-  media certificate in use
 
 ### Requirement: Documented renewal
 The README SHALL document that renewing the short-lived media cert means
