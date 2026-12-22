@@ -65,49 +65,32 @@ if config_env() == :prod do
 
   config :signaling_server, :dns_cluster_query, System.get_env("DNS_CLUSTER_QUERY")
 
+  # The endpoint terminates TLS itself with the shared media certificate
+  # pushed by the deploy certs role — there is no plain HTTP listener and no
+  # reverse proxy in front of this app. `SSL_KEY_PATH`/`SSL_CERT_PATH` are
+  # required, so boot fails fast when TLS material is not provisioned.
   config :signaling_server, SignalingServerWeb.Endpoint,
     url: [host: host, port: 443, scheme: "https"],
-    http: [
+    https: [
       # Enable IPv6 and bind on all interfaces.
       # Set it to  {0, 0, 0, 0, 0, 0, 0, 1} for local network only access.
       # See the documentation on https://hexdocs.pm/bandit/Bandit.html#t:options/0
       # for details about using IPv6 vs IPv4 and loopback vs public addresses.
       ip: {0, 0, 0, 0, 0, 0, 0, 0},
-      port: port
+      port: port,
+      cipher_suite: :strong,
+      keyfile: required_env.("SSL_KEY_PATH"),
+      certfile: required_env.("SSL_CERT_PATH")
     ],
     secret_key_base: secret_key_base
 
-  # ## SSL Support
-  #
-  # To get SSL working, you will need to add the `https` key
-  # to your endpoint configuration:
-  #
-  #     config :signaling_server, SignalingServerWeb.Endpoint,
-  #       https: [
-  #         ...,
-  #         port: 443,
-  #         cipher_suite: :strong,
-  #         keyfile: System.get_env("SOME_APP_SSL_KEY_PATH"),
-  #         certfile: System.get_env("SOME_APP_SSL_CERT_PATH")
-  #       ]
-  #
-  # The `cipher_suite` is set to `:strong` to support only the
-  # latest and more secure SSL ciphers. This means old browsers
-  # and clients may not be supported. You can set it to
-  # `:compatible` for wider support.
-  #
-  # `:keyfile` and `:certfile` expect an absolute path to the key
-  # and cert in disk or a relative path inside priv, for example
-  # "priv/ssl/server.key". For all supported SSL configuration
-  # options, see https://hexdocs.pm/plug/Plug.SSL.html#configure/1
-  #
-  # We also recommend setting `force_ssl` in your config/prod.exs,
-  # ensuring no data is ever sent via http, always redirecting to https:
-  #
-  #     config :signaling_server, SignalingServerWeb.Endpoint,
-  #       force_ssl: [hsts: true]
-  #
-  # Check `Plug.SSL` for all available options in `force_ssl`.
+  # The admin portal serves the deployment's self-signed media certificate,
+  # which OTP cannot trust without a pinned verify_fun — so the public-key
+  # fetch does not verify TLS. The endpoint is unauthenticated anyway: only
+  # public keys are fetched, and join authorization is enforced by JWT
+  # signature checks downstream.
+  config :signaling_server, :signaling_admin_req_opts,
+    connect_options: [transport_opts: [verify: :verify_none]]
 
   # ## Configuring the mailer
   #

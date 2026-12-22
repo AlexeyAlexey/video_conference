@@ -15,8 +15,11 @@ defmodule SignalingServerWeb.Endpoint do
     websocket: [connect_info: [session: @session_options]],
     longpoll: [connect_info: [session: @session_options]]
 
+  # Browsers reach this socket from the frontend origin, which never matches
+  # the endpoint's own host:port — Origin is not the security boundary here,
+  # every channel join is authorized by the JWT in the channel payload.
   socket "/socket", SignalingServerWeb.UserSocket,
-    websocket: true,
+    websocket: [check_origin: false],
     longpoll: false
 
   # Serve at "/" the static files from "priv/static" directory.
