@@ -19,8 +19,9 @@ cd provision
 ansible-playbook -i hosts provision.yml   # app users, FHS dirs, sudoers
 ansible-playbook -i hosts certs.yml       # generate certs locally, distribute
 ansible-playbook -i hosts backend.yml     # env file + backend.service
+ansible-playbook -i hosts stream_server.yml  # env file + stream_server.service
 ansible-playbook -i hosts frontend.yml    # nginx + site config for the SPA
-ansible-playbook -i hosts site.yml        # all four in order
+ansible-playbook -i hosts site.yml        # all five in order
 
 # Release lifecycle — run from deploys/, authenticates as <app>@<host>
 # (release_name optional on push/switch — defaults to the newest release)
@@ -49,6 +50,7 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
 | `users` | `provision.yml` (`hosts: all`) | Creates the app user (key-only, home `/var/lib/<app>`), the FHS dir tree, and `/etc/sudoers.d/deploy-<app>` scoped to `systemctl start|stop|restart|status <service>` — skipped (and the file removed) for slots with no `app_service` |
 | `certs` | `certs.yml` (`hosts: backend,stream_server,frontend`) | Generates the 12-day EC (secp256r1) self-signed media cert once on the control node under `provision/certs/`, then pushes cert+key only to hosts that terminate TLS |
 | `backend` | `backend.yml` (`hosts: backend`) | Renders `/etc/backend/backend.env` (`root:backend 0640`), installs/enables `backend.service` |
+| `stream_server` | `stream_server.yml` (`hosts: stream_server`) | Renders `/etc/stream_server/stream_server.env` (`root:stream_server 0640` — `MIX_ENV`, `HOST`, `PORT`, `SSL_KEY_PATH`, `SSL_CERT_PATH`, `STREAM_ADMIN_URL`), installs/enables `stream_server.service` (no `CAP_NET_BIND_SERVICE` — 4433 is unprivileged — but adds `NoNewPrivileges`) |
 | `frontend` | `frontend.yml` (`hosts: frontend`) | Installs nginx, renders `/etc/nginx/sites-available/frontend` (TLS on `:8443`, `root /var/www/frontend/current/app`, same-origin proxy of `/phones\|phone_book\|shared_link\|conference\|socket\|live` to the backend host), removes `sites-enabled/default`, enables+starts nginx |
 
 `site.yml` imports the four playbooks in order.
@@ -92,11 +94,21 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
 ## Gotchas
 
 - **Run order is conventional, not enforced**: run `provision.yml →
-  certs.yml → backend.yml → frontend.yml` (or `site.yml`).
-- **Cert hashes live in the DB**: WebTransport pinning cert hashes are served
-  from the backend's stream_server admin records — no `HTTP3_SERVER_*` env
-  vars. How stream_server's cert hash gets refreshed on cert renewal is
-  deferred to the stream_server deploy change.
+  certs.yml → backend.yml → stream_server.yml → frontend.yml` (or
+  `site.yml`).
+- **Cert hashes live in the DB**: WebTransport pinning cert hashes are
+  served from the backend's stream_server admin records — no
+  `HTTP3_SERVER_*` env vars. On renewal,
+  `scripts/refresh_stream_cert_hash.sh <backend_host> <stream_host>:<port>`
+  writes the SHA-256 of the new DER cert into the record via
+  `bin/backend eval` — run it after `certs.yml` and before restarting
+  `stream_server.service` so the bad-creds window is just the restart.
+- **stream_server env contract**: `MIX_ENV=prod` is required (the release's
+  `runtime.exs` calls `System.fetch_env!("MIX_ENV")`), `HOST`/`PORT` come
+  from inventory, and `stream_admin_url` in `group_vars/stream_server.yml`
+  resolves the backend slot's `host` — a single-backend assumption. The
+  public-key fetch also needs the app-side `stream_admin_req_opts` TLS fix
+  (external prerequisite, see README).
 - The media cert is a 12-day self-signed cert — renew by re-running
   `certs.yml` then `backend.yml` (procedure in `README.md`).
 - Env files are `root:<app> 0640` — config changes go through the playbook;
@@ -104,9 +116,11 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
 - `community.crypto` 3.x: cert generation uses `openssl_csr` +
   `x509_certificate` (`subject`/`subject_alt_name` were removed from
   `x509_certificate`); EC curve is `secp256r1`, key `type: ECC`.
-- `stream_server`, `signaling_server` get users/dirs/sudoers but have no
-  env/unit roles yet — see the README's add-an-app recipe.
-  `signaling_server` additionally lacks a Dockerfile/`rel/` overlays.
+- `signaling_server` gets users/dirs/sudoers but has no env/unit role yet —
+  see the README's add-an-app recipe; it additionally lacks a
+  Dockerfile/`rel/` overlays.
+- `switch_release.sh` runs `bin/migrate` only when the release ships an
+  executable one — `stream_server` releases have no database and skip it.
 - Cert renewal pushes new cert/key to the frontend host, but nginx needs an
   explicit `systemctl reload nginx` (root SSH) — a cert change doesn't
   trigger the role's reload handler.

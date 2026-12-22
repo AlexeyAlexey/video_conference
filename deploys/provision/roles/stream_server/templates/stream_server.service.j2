@@ -1,0 +1,36 @@
+[Unit]
+Description=Video conference stream server
+
+[Service]
+Type=simple
+
+# Run as the dedicated app user with a writable HOME (BEAM cookie)
+User=stream_server
+Environment=HOME=/var/lib/stream_server
+Environment=ERL_CRASH_DUMP=/var/lib/stream_server/erl_crash.dump
+
+# Config comes from the root-managed env file
+EnvironmentFile=/etc/stream_server/stream_server.env
+
+# Release paths resolve through the `current` symlink
+WorkingDirectory=/opt/stream_server/current/app
+ExecStart=/opt/stream_server/current/app/bin/stream_server start
+ExecStop=/opt/stream_server/current/app/bin/stream_server stop
+
+# Automatic restart on crash
+Restart=on-failure
+RestartSec=5s
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=stream_server
+
+# Sandboxing and security (4433 is unprivileged — no AmbientCapabilities needed)
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/var/lib/stream_server
+
+[Install]
+WantedBy=multi-user.target

@@ -21,9 +21,11 @@ ssh "$app@$host" bash -s <<EOF
 set -e
 ln -sfn $remote/releases/$rel_name $remote/current.tmp
 mv -T $remote/current.tmp $remote/current
-set -a
-. /etc/$app/$app.env
-set +a
-$remote/current/app/bin/migrate
+if [ -x $remote/current/app/bin/migrate ]; then
+  set -a
+  . /etc/$app/$app.env
+  set +a
+  $remote/current/app/bin/migrate
+fi
 sudo systemctl restart $app
 EOF

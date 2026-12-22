@@ -1,0 +1,5 @@
+- hosts: stream_server
+  become: true
+
+  roles:
+    - stream_server

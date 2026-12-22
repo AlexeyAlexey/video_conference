@@ -13,9 +13,10 @@ deploy/runtime user; services no longer run as root.
   - `group_vars/<slot>/` — per-slot config incl. vault secrets via the
     `vars`/`vault` indirection; `group_vars/all/vars` holds only the shared
     `admin_ssh_pubkey_path`
-  - `provision.yml`, `certs.yml`, `backend.yml`, `frontend.yml`,
-    `site.yml` — playbooks
-  - `roles/users`, `roles/certs`, `roles/backend`, `roles/frontend` — roles
+  - `provision.yml`, `certs.yml`, `backend.yml`, `stream_server.yml`,
+    `frontend.yml`, `site.yml` — playbooks
+  - `roles/users`, `roles/certs`, `roles/backend`, `roles/stream_server`,
+    `roles/frontend` — roles
   - `certs/` — TLS material generated on the control node (gitignored)
 - `scripts/` — release lifecycle helpers (run from this directory)
 
@@ -42,6 +43,7 @@ cd provision
 ansible-playbook -i hosts provision.yml   # app users, FHS dirs, sudoers
 ansible-playbook -i hosts certs.yml       # generate on control node, distribute
 ansible-playbook -i hosts backend.yml     # /etc/backend/backend.env + backend.service
+ansible-playbook -i hosts stream_server.yml  # env + stream_server.service (UDP+TCP 4433)
 ansible-playbook -i hosts frontend.yml    # nginx + /etc/nginx site for the SPA
 ```
 
@@ -68,6 +70,35 @@ admin key — no root SSH. The switch flips `/opt/backend/current`, runs
 `bin/migrate` with `/etc/backend/backend.env` loaded, then
 `sudo systemctl restart backend` via the scoped sudoers rule. Rollback:
 re-run `switch_release.sh` with an older timestamp.
+
+The same trio works for `stream_server` (authenticate as
+`stream_server@<host>`):
+
+```bash
+scripts/gen_release.sh ../stream_server /tmp/releases
+scripts/push_release.sh stream_server <host-ip> /tmp/releases <timestamp>
+scripts/switch_release.sh stream_server <host-ip> <timestamp>
+```
+
+Its release ships no `bin/migrate`, so the switch only flips
+`/opt/stream_server/current` and restarts `stream_server.service`. The
+service binds `HOST:PORT` (`<public-ip>:4433`) on UDP+TCP — make sure the
+host/cloud firewall allows inbound UDP 4433; this project manages no
+firewall rules.
+
+One-time registration before the service can serve clients: in the
+backend's stream server admin portal
+(`https://<backend-ip>/stream-server-admin/stream-servers`) create the
+stream server with `host` = `<stream-ip>:4433`, assign the application to
+it, and set `cert_hash` to the current media cert hash:
+
+```bash
+openssl x509 -in provision/certs/server.crt -outform DER | sha256sum | cut -d' ' -f1
+```
+
+Client auth additionally requires the `stream_admin_req_opts` fix in the
+stream_server repo (Req TLS verification against the backend's
+self-signed endpoint — pin the media cert as CA).
 
 The `frontend` slot is a static site with its own script trio
 (`*_frontend.sh` — same pipeline, no `<app>` arg). `gen_release_frontend.sh`
@@ -103,18 +134,24 @@ The self-signed media cert must stay ≤13 days for WebTransport
 ```bash
 ansible-playbook -i hosts certs.yml      # from provision/
 ansible-playbook -i hosts backend.yml
+ansible-playbook -i hosts stream_server.yml
 ```
 
-then restart services that read the cert (`sudo systemctl restart backend`
-as the app user, likewise for stream_server) and reload nginx on the
-frontend host (`ssh root@<host> systemctl reload nginx` — the `frontend`
-user has no sudoers rule, and a cert change alone doesn't trigger the
-role's reload handler). No automatic renewal yet.
+Then refresh the stream server's `cert_hash` record in the backend's admin
+DB — WebTransport clients pin `serverCertificateHashes` served from that
+record, so a stale hash rejects every client after rotation:
 
-> **Deferred:** cert hashes handed to WebTransport clients come from the
-> stream server records in the backend's admin DB, not from the environment.
-> How stream_server's cert hash gets refreshed on renewal is deferred to the
-> stream_server deploy change.
+```bash
+scripts/refresh_stream_cert_hash.sh <backend-ip> <stream-ip>:4433   # from deploys/
+```
+
+Update the DB before restarting the service so the bad-creds window is
+just the restart latency. Restart the services that read the cert
+(`sudo systemctl restart backend` as the `backend` user, likewise
+`stream_server` as its app user) and reload nginx on the frontend host
+(`ssh root@<host> systemctl reload nginx` — the `frontend` user has no
+sudoers rule, and a cert change alone doesn't trigger the role's reload
+handler). No automatic renewal yet.
 
 ## Adding another app
 
