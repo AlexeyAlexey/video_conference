@@ -1,4 +1,5 @@
-# Full deployment: provision users/dirs, generate + distribute certs, deploy backend.
+# Full deployment: provision users/dirs, generate + distribute certs, deploy backend + frontend.
 - import_playbook: provision.yml
 - import_playbook: certs.yml
 - import_playbook: backend.yml
+- import_playbook: frontend.yml

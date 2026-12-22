@@ -22,7 +22,7 @@
     mode: "{{ item.mode }}"
   loop: "{{ app_directories }}"
 
-- name: Install scoped sudoers rule
+- name: Install scoped sudoers rule for service-backed apps
   ansible.builtin.template:
     src: deploy-sudoers.j2
     dest: "/etc/sudoers.d/deploy-{{ app_name }}"
@@ -30,3 +30,10 @@
     group: root
     mode: "0440"
     validate: "visudo -cf %s"
+  when: app_service | default('') != ''
+
+- name: Remove sudoers rule for apps without a service
+  ansible.builtin.file:
+    path: "/etc/sudoers.d/deploy-{{ app_name }}"
+    state: absent
+  when: app_service | default('') == ''

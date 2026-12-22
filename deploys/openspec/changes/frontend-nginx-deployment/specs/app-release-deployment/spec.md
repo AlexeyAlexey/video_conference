@@ -1,0 +1,68 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Timestamped release delivery
+A release SHALL be delivered as a tarball to the app user's SSH account and
+extracted under the slot's release root —
+`/opt/<app>/releases/<timestamp>/` for service-backed slots,
+`/var/www/frontend/releases/<timestamp>/` for the frontend slot — leaving
+previous releases intact for rollback.
+
+#### Scenario: Push a new release
+- **WHEN** the push script runs with a release tarball and the app host
+- **THEN** the release appears under `/opt/<app>/releases/<timestamp>/`
+  alongside earlier releases
+
+#### Scenario: Push a static release
+- **WHEN** `push_release_frontend.sh` runs
+- **THEN** the release appears under
+  `/var/www/frontend/releases/<timestamp>/` alongside earlier releases
+
+### Requirement: Atomic activation
+Activating a release SHALL mean repointing the slot's `current` symlink —
+`/opt/<app>/current` or `/var/www/frontend/current` — to the new release
+directory; the running service's or web server's paths SHALL resolve
+through `current`, never a timestamped dir directly.
+
+#### Scenario: Switch release
+- **WHEN** the switch script names a release
+- **THEN** `/opt/<app>/current` points at it atomically and the previous
+  release remains in place
+
+#### Scenario: Switch a static release
+- **WHEN** `switch_release_frontend.sh` names a release
+- **THEN** `/var/www/frontend/current` points at it atomically and the web
+  server immediately serves the new content
+
+### Requirement: Restart through scoped sudo
+For service-backed apps the restart step SHALL be executed by the app user
+via its scoped sudoers rule — no root SSH access is used during a routine
+deploy. Static releases SHALL require no privileged call at all.
+
+#### Scenario: Deploy without root SSH
+- **WHEN** the full push-and-switch flow runs
+- **THEN** every remote command authenticates as the app user and the only
+  privileged call is `sudo systemctl restart <service>`
+
+#### Scenario: Static deploy needs no privilege
+- **WHEN** the frontend push-and-switch flow runs
+- **THEN** every remote command authenticates as the `frontend` user and no
+  sudo call is made
+
+## ADDED Requirements
+
+### Requirement: Static release switch
+Switching a static-content release SHALL be the symlink flip alone: no env
+file is sourced, no migrate command runs, and no service is restarted.
+Rollback SHALL mean repointing `current` to an earlier release.
+
+#### Scenario: Switch without service steps
+- **WHEN** `switch_release_frontend.sh` runs
+- **THEN** it performs only the atomic `current` repoint and exits
+  successfully without sourcing an env file, running `bin/migrate`, or
+  invoking `systemctl`
+
+#### Scenario: Static rollback
+- **WHEN** `switch_release_frontend.sh` names an older release
+- **THEN** the site serves that release's content again

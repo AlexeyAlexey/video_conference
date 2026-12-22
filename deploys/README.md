@@ -13,8 +13,9 @@ deploy/runtime user; services no longer run as root.
   - `group_vars/<slot>/` — per-slot config incl. vault secrets via the
     `vars`/`vault` indirection; `group_vars/all/vars` holds only the shared
     `admin_ssh_pubkey_path`
-  - `provision.yml`, `certs.yml`, `backend.yml`, `site.yml` — playbooks
-  - `roles/users`, `roles/certs`, `roles/backend` — roles
+  - `provision.yml`, `certs.yml`, `backend.yml`, `frontend.yml`,
+    `site.yml` — playbooks
+  - `roles/users`, `roles/certs`, `roles/backend`, `roles/frontend` — roles
   - `certs/` — TLS material generated on the control node (gitignored)
 - `scripts/` — release lifecycle helpers (run from this directory)
 
@@ -41,6 +42,7 @@ cd provision
 ansible-playbook -i hosts provision.yml   # app users, FHS dirs, sudoers
 ansible-playbook -i hosts certs.yml       # generate on control node, distribute
 ansible-playbook -i hosts backend.yml     # /etc/backend/backend.env + backend.service
+ansible-playbook -i hosts frontend.yml    # nginx + /etc/nginx site for the SPA
 ```
 
 or run everything at once:
@@ -57,11 +59,41 @@ scripts/push_release.sh backend <host-ip> /tmp/releases <timestamp>
 scripts/switch_release.sh backend <host-ip> <timestamp>
 ```
 
+`<timestamp>` is optional on push and switch — omit it to use the newest
+release (the newest timestamped dir locally for push, the newest under
+`<release-root>/releases/` on the host for switch).
+
 `push_release.sh`/`switch_release.sh` authenticate as `backend@<host>` with the
 admin key — no root SSH. The switch flips `/opt/backend/current`, runs
 `bin/migrate` with `/etc/backend/backend.env` loaded, then
 `sudo systemctl restart backend` via the scoped sudoers rule. Rollback:
 re-run `switch_release.sh` with an older timestamp.
+
+The `frontend` slot is a static site with its own script trio
+(`*_frontend.sh` — same pipeline, no `<app>` arg). `gen_release_frontend.sh`
+needs the `VITE_*` build vars exported first — all of them point at the
+frontend's own public origin because nginx serves the site and proxies the
+API/websocket paths on one origin:
+
+```bash
+export VITE_SCHEMA=https VITE_HOST=<host-ip> VITE_PORT=8443
+export VITE_MANAGER_WEBSOCKET_SERVER_PROTOCOL=wss
+export VITE_MANAGER_HTTP_SERVER_PROTOCOL=https
+export VITE_MANAGER_SERVER_HOST=<host-ip>
+export VITE_MANAGER_SERVER_PORT=8443
+export VITE_MANAGER_HTTP_SERVER_PORT=8443
+
+scripts/gen_release_frontend.sh ../frontend /tmp/releases
+scripts/push_release_frontend.sh <host-ip> /tmp/releases <timestamp>
+scripts/switch_release_frontend.sh <host-ip> <timestamp>
+```
+
+`gen_release_frontend.sh` forwards every exported `VITE_*` var as a Docker
+build arg — change any value and the bundle must be rebuilt. The switch only
+flips `/var/www/frontend/current` (releases under
+`/var/www/frontend/releases/`); there is no env file, no migrate, and no
+restart — nginx resolves `current` per request, and the `frontend` user has
+no sudoers rule.
 
 ## Cert renewal (12-day media cert)
 
@@ -74,23 +106,15 @@ ansible-playbook -i hosts backend.yml
 ```
 
 then restart services that read the cert (`sudo systemctl restart backend`
-as the app user, likewise for stream_server). No automatic renewal yet.
+as the app user, likewise for stream_server) and reload nginx on the
+frontend host (`ssh root@<host> systemctl reload nginx` — the `frontend`
+user has no sudoers rule, and a cert change alone doesn't trigger the
+role's reload handler). No automatic renewal yet.
 
 > **Deferred:** cert hashes handed to WebTransport clients come from the
 > stream server records in the backend's admin DB, not from the environment.
 > How stream_server's cert hash gets refreshed on renewal is deferred to the
 > stream_server deploy change.
-
-## Legacy cleanup on hosts (one-time, manual)
-
-The old `/home/*` layout and root-run units are not removed automatically:
-
-```bash
-systemctl disable --now video_conference http3_server
-rm /etc/systemd/system/video_conference.service /etc/systemd/system/http3_server.service
-rm -rf /home/certs /home/env /home/video_conference /home/video_conference_db \
-       /home/http3_server /home/video_conference_vite
-```
 
 ## Adding another app
 
