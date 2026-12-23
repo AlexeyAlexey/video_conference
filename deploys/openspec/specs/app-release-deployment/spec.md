@@ -88,20 +88,23 @@ the new release unactivated.
 - **THEN** `bin/migrate` executes with the env file loaded before the
   service restarts, exactly as before
 
-### Requirement: Restart through scoped sudo
-For service-backed apps the restart step SHALL be executed by the app user
-via its scoped sudoers rule — no root SSH access is used during a routine
-deploy. Static releases SHALL require no privileged call at all.
+### Requirement: Restart through per-unit authorization
+For service-backed apps the restart step SHALL be a plain
+`systemctl restart <service>` executed by the app user and authorized by
+its per-unit grant — no root SSH access and no `sudo` invocation is used
+during a routine deploy. Static releases SHALL require no privileged call
+at all.
 
-#### Scenario: Deploy without root SSH
+#### Scenario: Deploy without root SSH or sudo
 - **WHEN** the full push-and-switch flow runs
 - **THEN** every remote command authenticates as the app user and the only
-  privileged call is `sudo systemctl restart <service>`
+  privileged operation is `systemctl restart <service>` authorized by the
+  per-unit grant
 
 #### Scenario: Static deploy needs no privilege
 - **WHEN** the frontend push-and-switch flow runs
-- **THEN** every remote command authenticates as the `frontend` user and no
-  sudo call is made
+- **THEN** every remote command authenticates as the `frontend` user and
+  no service-management call is made
 
 ### Requirement: Static release switch
 Switching a static-content release SHALL be the symlink flip alone: no env

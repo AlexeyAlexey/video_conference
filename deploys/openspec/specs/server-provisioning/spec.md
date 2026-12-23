@@ -48,25 +48,37 @@ mode `0640` so the service reads but only root modifies secrets.
 - **THEN** it is owned `root:<app>` with mode `0640`, readable by the service
   user but writable only by root
 
-### Requirement: Scoped service restart privilege
-Each app user that owns a systemd service SHALL be able to restart only its
-own service via a `sudoers.d` entry granting `NOPASSWD` for `systemctl
-restart <service>` (plus `start`/`stop`/status for that unit). No other sudo
-rights SHALL be granted. An app slot with no service SHALL have no sudoers
-entry.
+### Requirement: Scoped service management privilege
+Each app user that owns a systemd service SHALL be authorized — through a
+polkit rule, not sudo — to run `systemctl` `start`, `stop`, `restart`,
+`try-restart`, `reload`, `reload-or-restart`, `try-reload-or-restart`, and
+`reset-failed` on its own unit only. No other administrative action SHALL be
+granted. A slot with no service SHALL get no rule.
 
-#### Scenario: Restart own service
-- **WHEN** the app user runs `sudo systemctl restart <own-service>`
+#### Scenario: Manage own service without sudo
+- **WHEN** the app user runs `systemctl restart <own-service>` (or any
+  whitelisted verb) over SSH with no agent and no sudo
 - **THEN** the command succeeds
 
-#### Scenario: Cannot restart other services
-- **WHEN** the app user attempts `sudo systemctl restart` on a different unit
-- **THEN** sudo denies the command
+#### Scenario: Extra flags cannot break authorization
+- **WHEN** the app user runs `systemctl restart <own-service> --no-pager`
+  or with any other systemctl flags
+- **THEN** the command is still authorized, because the grant matches the
+  unit and verb, not the command line
 
-#### Scenario: Static app has no sudo rights
+#### Scenario: Cannot manage other services
+- **WHEN** the app user attempts `systemctl restart` on a different unit
+- **THEN** the operation is denied
+
+#### Scenario: Cannot escalate beyond the unit
+- **WHEN** the app user attempts `systemctl daemon-reload`,
+  `systemctl enable`, or `systemctl mask` on any unit
+- **THEN** the operation is denied
+
+#### Scenario: Static app has no service privilege
 - **WHEN** provisioning runs for a slot with no service (the frontend)
-- **THEN** no `/etc/sudoers.d/` entry exists for that user and `sudo -l`
-  reports no allowed commands
+- **THEN** no polkit rule exists for that user and it cannot manage any
+  unit
 
 ### Requirement: Multi-host support
 Provisioning SHALL be idempotent and independent per host: the same playbook
