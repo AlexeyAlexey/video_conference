@@ -1,0 +1,28 @@
+---
+- name: Install sqlite3
+  ansible.builtin.apt:
+    name: sqlite3
+    state: present
+    update_cache: yes
+
+- name: Render signaling_server env file
+  ansible.builtin.template:
+    src: signaling_server_env.j2
+    dest: /etc/signaling_server/signaling_server.env
+    owner: root
+    group: signaling_server
+    mode: "0640"
+
+- name: Install signaling_server service unit
+  ansible.builtin.template:
+    src: signaling_server.service.j2
+    dest: /etc/systemd/system/signaling_server.service
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Enable signaling_server service
+  ansible.builtin.systemd_service:
+    name: signaling_server
+    enabled: true
+    daemon_reload: true

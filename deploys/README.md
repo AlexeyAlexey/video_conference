@@ -14,9 +14,9 @@ deploy/runtime user; services no longer run as root.
     `vars`/`vault` indirection; `group_vars/all/vars` holds only the shared
     `admin_ssh_pubkey_path`
   - `provision.yml`, `certs.yml`, `backend.yml`, `stream_server.yml`,
-    `frontend.yml`, `site.yml` — playbooks
+    `signaling_server.yml`, `frontend.yml`, `site.yml` — playbooks
   - `roles/users`, `roles/certs`, `roles/backend`, `roles/stream_server`,
-    `roles/frontend` — roles
+    `roles/signaling_server`, `roles/frontend` — roles
   - `certs/` — TLS material generated on the control node (gitignored)
 - `scripts/` — release lifecycle helpers (run from this directory)
 
@@ -44,6 +44,7 @@ ansible-playbook -i hosts provision.yml   # app users, FHS dirs, sudoers
 ansible-playbook -i hosts certs.yml       # generate on control node, distribute
 ansible-playbook -i hosts backend.yml     # /etc/backend/backend.env + backend.service
 ansible-playbook -i hosts stream_server.yml  # env + stream_server.service (UDP+TCP 4433)
+ansible-playbook -i hosts signaling_server.yml  # env + signaling_server.service (TCP 4001)
 ansible-playbook -i hosts frontend.yml    # nginx + /etc/nginx site for the SPA
 ```
 
@@ -100,6 +101,36 @@ Client auth additionally requires the `stream_admin_req_opts` fix in the
 stream_server repo (Req TLS verification against the backend's
 self-signed endpoint — pin the media cert as CA).
 
+The same trio works for `signaling_server` (authenticate as
+`signaling_server@<host>`):
+
+```bash
+scripts/gen_release.sh ../signaling_server /tmp/releases
+scripts/push_release.sh signaling_server <host-ip> /tmp/releases <timestamp>
+scripts/switch_release.sh signaling_server <host-ip> <timestamp>
+```
+
+Its release ships no `bin/migrate` either — the app auto-migrates its
+SQLite DB under `/var/lib/signaling_server/` on boot, so the switch only
+flips `/opt/signaling_server/current` and restarts
+`signaling_server.service`. The endpoint terminates TLS in-app on TCP
+`<host-ip>:4001` (`PORT`/`SIGNALING_SERVER_HOST` both render from
+`host_port` in `provision/hosts`) — make sure the host/cloud firewall
+allows inbound TCP 4001; this project manages no firewall rules.
+
+One-time registration before the service can serve clients: in the
+backend's signaling server admin portal create the server with `host` =
+`<signaling-ip>:4001` — byte-for-byte equal to the env file's
+`SIGNALING_SERVER_HOST`, including the `:4001` suffix (join tokens' `host`
+claim is checked against it) — and assign the application to it. Unlike
+stream_server there is no `cert_hash` to set.
+
+Browser caveat: clients connect to `wss://<signaling-ip>:4001` directly
+and the media cert is self-signed, so users must accept the certificate
+for `<signaling-ip>:4001` separately — cert exceptions are scoped per
+host:port, so accepting it on `:8443` does not cover `:4001` (visiting
+`https://<signaling-ip>:4001` once and accepting the warning is enough).
+
 The `frontend` slot is a static site with its own script trio
 (`*_frontend.sh` — same pipeline, no `<app>` arg). `gen_release_frontend.sh`
 needs the `VITE_*` build vars exported first — all of them point at the
@@ -135,6 +166,7 @@ The self-signed media cert must stay ≤13 days for WebTransport
 ansible-playbook -i hosts certs.yml      # from provision/
 ansible-playbook -i hosts backend.yml
 ansible-playbook -i hosts stream_server.yml
+ansible-playbook -i hosts signaling_server.yml
 ```
 
 Then refresh the stream server's `cert_hash` record in the backend's admin
@@ -148,7 +180,8 @@ scripts/refresh_stream_cert_hash.sh <backend-ip> <stream-ip>:4433   # from deplo
 Update the DB before restarting the service so the bad-creds window is
 just the restart latency. Restart the services that read the cert
 (`sudo systemctl restart backend` as the `backend` user, likewise
-`stream_server` as its app user) and reload nginx on the frontend host
+`stream_server` and `signaling_server` as their app users) and reload
+nginx on the frontend host
 (`ssh root@<host> systemctl reload nginx` — the `frontend` user has no
 sudoers rule, and a cert change alone doesn't trigger the role's reload
 handler). No automatic renewal yet.
@@ -165,9 +198,6 @@ handler). No automatic renewal yet.
    `/etc/systemd/system/<slot>.service`.
 5. Add `<slot>.yml` and import it in `site.yml`.
 6. Run `provision.yml`, then `certs.yml`, then `<slot>.yml`.
-
-`signaling_server` has no Dockerfile/`rel/` overlays yet — release tooling
-for it is a prerequisite for its future deploy change.
 
 ## Multi-host
 

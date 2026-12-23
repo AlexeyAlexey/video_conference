@@ -1,0 +1,5 @@
+- hosts: signaling_server
+  become: true
+
+  roles:
+    - signaling_server

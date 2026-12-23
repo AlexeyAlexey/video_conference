@@ -1,0 +1,36 @@
+[Unit]
+Description=Video conference signaling server
+
+[Service]
+Type=simple
+
+# Run as the dedicated app user with a writable HOME (BEAM cookie)
+User=signaling_server
+Environment=HOME=/var/lib/signaling_server
+Environment=ERL_CRASH_DUMP=/var/lib/signaling_server/erl_crash.dump
+
+# Config comes from the root-managed env file
+EnvironmentFile=/etc/signaling_server/signaling_server.env
+
+# Release paths resolve through the `current` symlink
+WorkingDirectory=/opt/signaling_server/current/app
+ExecStart=/opt/signaling_server/current/app/bin/signaling_server start
+ExecStop=/opt/signaling_server/current/app/bin/signaling_server stop
+
+# Automatic restart on crash
+Restart=on-failure
+RestartSec=5s
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=signaling_server
+
+# Sandboxing and security (4001 is unprivileged — no AmbientCapabilities needed)
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/var/lib/signaling_server
+
+[Install]
+WantedBy=multi-user.target

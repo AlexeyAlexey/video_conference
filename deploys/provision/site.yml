@@ -3,4 +3,5 @@
 - import_playbook: certs.yml
 - import_playbook: backend.yml
 - import_playbook: stream_server.yml
+- import_playbook: signaling_server.yml
 - import_playbook: frontend.yml

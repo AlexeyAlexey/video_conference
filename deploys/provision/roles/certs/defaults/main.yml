@@ -3,4 +3,5 @@ certs_local_dir: "{{ playbook_dir }}/certs"
 media_cert_hosts:
   - backend
   - stream_server
+  - signaling_server
   - frontend

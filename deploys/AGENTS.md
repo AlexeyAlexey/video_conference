@@ -20,6 +20,7 @@ ansible-playbook -i hosts provision.yml   # app users, FHS dirs, sudoers
 ansible-playbook -i hosts certs.yml       # generate certs locally, distribute
 ansible-playbook -i hosts backend.yml     # env file + backend.service
 ansible-playbook -i hosts stream_server.yml  # env file + stream_server.service
+ansible-playbook -i hosts signaling_server.yml  # env file + signaling_server.service
 ansible-playbook -i hosts frontend.yml    # nginx + site config for the SPA
 ansible-playbook -i hosts site.yml        # all five in order
 
@@ -51,6 +52,7 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
 | `certs` | `certs.yml` (`hosts: backend,stream_server,frontend`) | Generates the 12-day EC (secp256r1) self-signed media cert once on the control node under `provision/certs/`, then pushes cert+key only to hosts that terminate TLS |
 | `backend` | `backend.yml` (`hosts: backend`) | Renders `/etc/backend/backend.env` (`root:backend 0640`), installs/enables `backend.service` |
 | `stream_server` | `stream_server.yml` (`hosts: stream_server`) | Renders `/etc/stream_server/stream_server.env` (`root:stream_server 0640` — `MIX_ENV`, `HOST`, `PORT`, `SSL_KEY_PATH`, `SSL_CERT_PATH`, `STREAM_ADMIN_URL`), installs/enables `stream_server.service` (no `CAP_NET_BIND_SERVICE` — 4433 is unprivileged — but adds `NoNewPrivileges`) |
+| `signaling_server` | `signaling_server.yml` (`hosts: signaling_server`) | Installs `sqlite3`, renders `/etc/signaling_server/signaling_server.env` (`root:signaling_server 0640` — `PHX_SERVER`, `PHX_HOST`, `PORT`, `DATABASE_PATH`, `SECRET_KEY_BASE`, `SIGNALING_ADMIN_URL`, `SIGNALING_SERVER_HOST`, `SSL_KEY_PATH`, `SSL_CERT_PATH` — no `MIX_ENV`), installs/enables `signaling_server.service` (same unit shape as stream_server — 4001 is unprivileged) |
 | `frontend` | `frontend.yml` (`hosts: frontend`) | Installs nginx, renders `/etc/nginx/sites-available/frontend` (TLS on `:8443`, `root /var/www/frontend/current/app`, same-origin proxy of `/phones\|phone_book\|shared_link\|conference\|socket\|live` to the backend host), removes `sites-enabled/default`, enables+starts nginx |
 
 `site.yml` imports the four playbooks in order.
@@ -68,12 +70,16 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
   SSH target.
 - **Per-slot role config lives in `group_vars/<slot>`**: `app_name`,
   `app_service`, and optional overrides (`app_extra_groups`, `app_home`,
-  `app_directories` — see `roles/users/defaults/main.yml`).
+  `app_directories` — see `roles/users/defaults/main.yml`). Slots with
+  secrets use the directory form (`group_vars/backend/`,
+  `group_vars/signaling_server/` — `vars` + `vault`); slots without
+  secrets can stay a flat `group_vars/<slot>.yml`.
 - **Secrets use the vars/vault indirection**: `group_vars/<group>/vars`
   defines `name: "{{ vault_name }}"`; `vault` (ansible-vault encrypted) holds
   `vault_name`. Sensitive vars are scoped to their app group, not `all/`:
   `jwt_secret`, `secret_key_base`, `secret_key_to_encrypt_private_key` live
-  in `group_vars/backend/`.
+  in `group_vars/backend/`; `secret_key_base` in
+  `group_vars/signaling_server/` is a separate group-scoped secret.
 - Roles live under `provision/roles/`; generated cert/key material lands in
   `provision/certs/` on the control node (gitignored via `/certs/` +
   `*.crt`/`*.key`/`*.csr` in `provision/.gitignore`).
@@ -94,8 +100,8 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
 ## Gotchas
 
 - **Run order is conventional, not enforced**: run `provision.yml →
-  certs.yml → backend.yml → stream_server.yml → frontend.yml` (or
-  `site.yml`).
+  certs.yml → backend.yml → stream_server.yml → signaling_server.yml →
+  frontend.yml` (or `site.yml`).
 - **Cert hashes live in the DB**: WebTransport pinning cert hashes are
   served from the backend's stream_server admin records — no
   `HTTP3_SERVER_*` env vars. On renewal,
@@ -110,15 +116,21 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
   public-key fetch also needs the app-side `stream_admin_req_opts` TLS fix
   (external prerequisite, see README).
 - The media cert is a 12-day self-signed cert — renew by re-running
-  `certs.yml` then `backend.yml` (procedure in `README.md`).
+  `certs.yml` then the app playbooks (procedure in `README.md`);
+  `signaling_server` must be restarted too — its endpoint reads the
+  cert/key at boot and won't pick up a rotated cert without it.
 - Env files are `root:<app> 0640` — config changes go through the playbook;
   deploy scripts intentionally cannot modify them.
 - `community.crypto` 3.x: cert generation uses `openssl_csr` +
   `x509_certificate` (`subject`/`subject_alt_name` were removed from
   `x509_certificate`); EC curve is `secp256r1`, key `type: ECC`.
-- `signaling_server` gets users/dirs/sudoers but has no env/unit role yet —
-  see the README's add-an-app recipe; it additionally lacks a
-  Dockerfile/`rel/` overlays.
+- **signaling_server env contract**: no `MIX_ENV` (unlike stream_server,
+  its runtime config doesn't fetch it); `SIGNALING_SERVER_HOST` renders
+  `{{ host }}:{{ host_port }}` (`<ip>:4001`) and must equal the admin-portal
+  record byte-for-byte — join tokens' `host` claim is checked against it.
+  Clients reach `wss://<ip>:4001` directly, so users' browsers must accept
+  the self-signed cert for `:4001` separately (exceptions are per
+  host:port).
 - `switch_release.sh` runs `bin/migrate` only when the release ships an
   executable one — `stream_server` releases have no database and skip it.
 - Cert renewal pushes new cert/key to the frontend host, but nginx needs an
