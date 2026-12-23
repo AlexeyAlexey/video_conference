@@ -1,4 +1,10 @@
 ---
+- name: Ensure extra groups exist
+  ansible.builtin.group:
+    name: "{{ item }}"
+    state: present
+  loop: "{{ app_extra_groups }}"
+
 - name: Create app user
   ansible.builtin.user:
     name: "{{ app_name }}"
@@ -22,18 +28,23 @@
     mode: "{{ item.mode }}"
   loop: "{{ app_directories }}"
 
-- name: Install scoped sudoers rule for service-backed apps
+- name: Install polkitd
+  ansible.builtin.apt:
+    name: polkitd
+    state: present
+    update_cache: yes
+    lock_timeout: 300
+
+- name: Install scoped polkit rule for service-backed apps
   ansible.builtin.template:
-    src: deploy-sudoers.j2
-    dest: "/etc/sudoers.d/deploy-{{ app_name }}"
+    src: deploy-polkit.rules.j2
+    dest: "/etc/polkit-1/rules.d/50-deploy-{{ app_name }}.rules"
     owner: root
     group: root
-    mode: "0440"
-    validate: "visudo -cf %s"
+    mode: "0644"
   when: app_service | default('') != ''
 
-- name: Remove sudoers rule for apps without a service
+- name: Remove sudoers rule
   ansible.builtin.file:
     path: "/etc/sudoers.d/deploy-{{ app_name }}"
     state: absent
-  when: app_service | default('') == ''

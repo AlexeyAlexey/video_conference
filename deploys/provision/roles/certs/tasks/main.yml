@@ -86,6 +86,17 @@
     name: ssl-cert
     state: present
 
+# Some images ship /etc/ssl/private as 0700 root:root, which denies the group
+# traversal the ssl-cert ownership scheme below relies on — restore the Debian
+# default so app users in ssl-cert can read the keys.
+- name: Ensure /etc/ssl/private grants ssl-cert group traversal
+  ansible.builtin.file:
+    path: /etc/ssl/private
+    state: directory
+    owner: root
+    group: ssl-cert
+    mode: "0710"
+
 - name: Distribute media certificate
   ansible.builtin.copy:
     src: "{{ certs_local_dir }}/media.crt"

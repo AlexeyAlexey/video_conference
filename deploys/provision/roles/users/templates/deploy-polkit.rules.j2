@@ -1,0 +1,12 @@
+polkit.addRule(function(action, subject) {
+    var verbs = ["start", "stop", "restart", "try-restart", "reload",
+                 "reload-or-restart", "try-reload-or-restart",
+                 "reset-failed"];
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        subject.user == "{{ app_name }}" &&
+        action.lookup("unit") == "{{ app_service }}.service" &&
+        verbs.indexOf(action.lookup("verb")) >= 0) {
+        return polkit.Result.YES;
+    }
+    return polkit.Result.NOT_HANDLED;
+});

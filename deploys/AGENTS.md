@@ -6,7 +6,7 @@ app `:video_conference`), an HTTP/3 `stream_server`, a `signaling_server`,
 and a Vite `frontend`. The layout follows FHS: releases under
 `/opt/<app>/releases/` with an `/opt/<app>/current` symlink, env files under
 `/etc/<app>/`, state under `/var/lib/<app>/`, frontend content under
-`/var/www/frontend`. Each app runs as a dedicated user with a scoped sudoers
+`/var/www/frontend`. Each app runs as a dedicated user with a scoped polkit
 rule — nothing runs as root.
 
 ## Commands
@@ -16,7 +16,7 @@ export ANSIBLE_VAULT_PASSWORD_FILE=<path-to-.vault_pass>   # required for vault 
 
 # Ansible commands run from provision/ — playbook order matters, see Gotchas
 cd provision
-ansible-playbook -i hosts provision.yml   # app users, FHS dirs, sudoers
+ansible-playbook -i hosts provision.yml   # app users, FHS dirs, polkit rules
 ansible-playbook -i hosts certs.yml       # generate certs locally, distribute
 ansible-playbook -i hosts backend.yml     # env file + backend.service
 ansible-playbook -i hosts stream_server.yml  # env file + stream_server.service
@@ -48,7 +48,7 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
 
 | Role | Playbook | What it does |
 |---|---|---|
-| `users` | `provision.yml` (`hosts: all`) | Creates the app user (key-only, home `/var/lib/<app>`), the FHS dir tree, and `/etc/sudoers.d/deploy-<app>` scoped to `systemctl start|stop|restart|status <service>` — skipped (and the file removed) for slots with no `app_service` |
+| `users` | `provision.yml` (`hosts: all`) | Creates the app user (key-only, home `/var/lib/<app>`) — ensuring each `app_extra_groups` group exists first (e.g. `ssl-cert`, which `certs.yml` would otherwise create too late) — the FHS dir tree, `polkitd`, and `/etc/polkit-1/rules.d/50-deploy-<app>.rules` granting `manage-units` on `<app>.service` for `start|stop|restart|try-restart|reload|reload-or-restart|try-reload-or-restart|reset-failed` — skipped for slots with no `app_service`; `/etc/sudoers.d/deploy-<app>` is removed unconditionally |
 | `certs` | `certs.yml` (`hosts: backend,stream_server,signaling_server,frontend`) | Generates two EC (secp256r1) self-signed certs once on the control node under `provision/certs/` — `media.*` (12-day, SAN = stream host, WebTransport pinning limit) and `server.*` (validity pinned by the absolute `service_cert_not_after` default, SAN = service hosts) — plus `media.sha256`, the DER SHA-256 for the `cert_hash` admin record; pushes `media.*` only to `media_cert_hosts`, `server.*` only to `service_cert_hosts`, and removes each pair from machines that serve no slot of that kind |
 | `backend` | `backend.yml` (`hosts: backend`) | Renders `/etc/backend/backend.env` (`root:backend 0640`), installs/enables `backend.service` |
 | `stream_server` | `stream_server.yml` (`hosts: stream_server`) | Renders `/etc/stream_server/stream_server.env` (`root:stream_server 0640` — `MIX_ENV`, `HOST`, `PORT`, `SSL_KEY_PATH`, `SSL_CERT_PATH`, `STREAM_ADMIN_URL`), installs/enables `stream_server.service` (no `CAP_NET_BIND_SERVICE` — 4433 is unprivileged — but adds `NoNewPrivileges`) |
@@ -63,7 +63,7 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
   `signaling_server`, `frontend`) used for the inventory group, user, `/opt`
   and `/etc` and `/var/lib` dirs, env file, systemd unit, and OTP release.
   `frontend` deviates: static content under `/var/www/frontend` (releases
-  + `current` symlink), no env file, no unit, no sudoers rule. The backend
+  + `current` symlink), no env file, no unit, no polkit rule. The backend
   OTP *app* stays `:video_conference` internally.
 - **`host` is a host variable** (set in `hosts`), not an Ansible magic
   variable — the public name used in templates/SANs. `ansible_host` is the
@@ -126,6 +126,11 @@ Four roles under `provision/roles/`, each per-slot and driven by group vars:
   rotated cert without it) and reload nginx.
 - Env files are `root:<app> 0640` — config changes go through the playbook;
   deploy scripts intentionally cannot modify them.
+- App users manage their unit via a polkit rule, not sudo —
+  `sudo systemctl ...` as an app user no longer works; run `systemctl`
+  verbs directly (semantic unit+verb matching, so flags like `--no-pager`
+  don't break the grant). `daemon-reload`, `enable`, `mask`, `kill` stay
+  root-only.
 - `community.crypto` 3.x: cert generation uses `openssl_csr` +
   `x509_certificate` (`subject`/`subject_alt_name` were removed from
   `x509_certificate`); EC curve is `secp256r1`, key `type: ECC`.

@@ -1,5 +1,14 @@
 - hosts: all
   become: true
 
+  pre_tasks:
+    - name: Resolve the local hostname in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: "^127\\.0\\.1\\.1\\s"
+        line: "127.0.1.1 {{ ansible_hostname }}"
+        insertafter: "^127\\.0\\.0\\.1"
+        state: present
+
   roles:
     - users

@@ -40,7 +40,7 @@ paths in the env files resolve. All ansible commands run from `provision/`:
 
 ```bash
 cd provision
-ansible-playbook -i hosts provision.yml   # app users, FHS dirs, sudoers
+ansible-playbook -i hosts provision.yml   # app users, FHS dirs, polkit rules
 ansible-playbook -i hosts certs.yml       # generate on control node, distribute
 ansible-playbook -i hosts backend.yml     # /etc/backend/backend.env + backend.service
 ansible-playbook -i hosts stream_server.yml  # env + stream_server.service (UDP+TCP 4433)
@@ -57,27 +57,31 @@ ansible-playbook -i hosts site.yml        # from provision/
 ## Deploy a release
 
 ```bash
-scripts/gen_release.sh ../backend /tmp/releases        # run from deploys/
-scripts/push_release.sh backend <host-ip> /tmp/releases <timestamp>
+scripts/gen_release.sh ../backend /tmp/backend/releases        # run from deploys/
+scripts/push_release.sh backend <host-ip> /tmp/backend/releases <timestamp>
 scripts/switch_release.sh backend <host-ip> <timestamp>
 ```
 
 `<timestamp>` is optional on push and switch — omit it to use the newest
 release (the newest timestamped dir locally for push, the newest under
-`<release-root>/releases/` on the host for switch).
+`<release-root>/releases/` on the host for switch). Use a separate local
+releases dir per app (`/tmp/<app>/releases`) — the newest-dir lookup would
+otherwise pick up a different app's release.
 
 `push_release.sh`/`switch_release.sh` authenticate as `backend@<host>` with the
 admin key — no root SSH. The switch flips `/opt/backend/current`, runs
 `bin/migrate` with `/etc/backend/backend.env` loaded, then
-`sudo systemctl restart backend` via the scoped sudoers rule. Rollback:
+`systemctl restart backend` — authorized by the app user's scoped polkit
+rule (`/etc/polkit-1/rules.d/50-deploy-backend.rules`), so no `sudo` is
+involved; `sudo systemctl` as an app user no longer works. Rollback:
 re-run `switch_release.sh` with an older timestamp.
 
 The same trio works for `stream_server` (authenticate as
 `stream_server@<host>`):
 
 ```bash
-scripts/gen_release.sh ../stream_server /tmp/releases
-scripts/push_release.sh stream_server <host-ip> /tmp/releases <timestamp>
+scripts/gen_release.sh ../stream_server /tmp/stream_server/releases
+scripts/push_release.sh stream_server <host-ip> /tmp/stream_server/releases <timestamp>
 scripts/switch_release.sh stream_server <host-ip> <timestamp>
 ```
 
@@ -108,8 +112,8 @@ The same trio works for `signaling_server` (authenticate as
 `signaling_server@<host>`):
 
 ```bash
-scripts/gen_release.sh ../signaling_server /tmp/releases
-scripts/push_release.sh signaling_server <host-ip> /tmp/releases <timestamp>
+scripts/gen_release.sh ../signaling_server /tmp/signaling_server/releases
+scripts/push_release.sh signaling_server <host-ip> /tmp/signaling_server/releases <timestamp>
 scripts/switch_release.sh signaling_server <host-ip> <timestamp>
 ```
 
@@ -148,8 +152,8 @@ export VITE_MANAGER_SERVER_HOST=<host-ip>
 export VITE_MANAGER_SERVER_PORT=8443
 export VITE_MANAGER_HTTP_SERVER_PORT=8443
 
-scripts/gen_release_frontend.sh ../frontend /tmp/releases
-scripts/push_release_frontend.sh <host-ip> /tmp/releases <timestamp>
+scripts/gen_release_frontend.sh ../frontend /tmp/frontend/releases
+scripts/push_release_frontend.sh <host-ip> /tmp/frontend/releases <timestamp>
 scripts/switch_release_frontend.sh <host-ip> <timestamp>
 ```
 
@@ -158,7 +162,7 @@ build arg — change any value and the bundle must be rebuilt. The switch only
 flips `/var/www/frontend/current` (releases under
 `/var/www/frontend/releases/`); there is no env file, no migrate, and no
 restart — nginx resolves `current` per request, and the `frontend` user has
-no sudoers rule.
+no polkit rule.
 
 ## Cert renewal
 
@@ -187,7 +191,7 @@ cat provision/certs/media.sha256
 ```
 
 Update the record before restarting the service so the bad-creds window is
-just the restart latency, then `sudo systemctl restart stream_server` as
+just the restart latency, then `systemctl restart stream_server` as
 the `stream_server` user. No other service is touched — the service cert
 is unchanged by routine media rotations.
 
@@ -205,7 +209,7 @@ ansible-playbook -i hosts certs.yml      # from provision/
 Restart `backend` and `signaling_server` as their app users (each reads
 the cert/key at boot) and reload nginx on the frontend host
 (`ssh root@<host> systemctl reload nginx` — the `frontend` user has no
-sudoers rule, and a cert change alone doesn't trigger the role's reload
+polkit rule, and a cert change alone doesn't trigger the role's reload
 handler). No `cert_hash` update is needed. There is no automatic renewal —
 the cert expires silently if the date isn't bumped.
 

@@ -27,5 +27,5 @@ if [ -x $remote/current/app/bin/migrate ]; then
   set +a
   $remote/current/app/bin/migrate
 fi
-sudo systemctl restart $app
+systemctl restart $app
 EOF
