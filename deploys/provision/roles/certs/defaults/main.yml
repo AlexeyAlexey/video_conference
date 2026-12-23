@@ -1,7 +1,16 @@
 ---
 certs_local_dir: "{{ playbook_dir }}/certs"
+# Absolute ASN.1 time: an existing cert matching this date is kept, so routine
+# certs.yml runs don't silently rotate the service cert — renewal is a
+# deliberate bump of this value.
+service_cert_not_after: "20280101000000Z"
 media_cert_hosts:
-  - backend
   - stream_server
+service_cert_hosts:
+  - backend
   - signaling_server
   - frontend
+# Physical machines (ansible_host) that need each pair — slots sharing a host
+# must not trigger the stale-material removal for a pair a co-located slot uses.
+media_cert_machines: "{{ media_cert_hosts | map('extract', groups) | flatten | map('extract', hostvars, 'ansible_host') | unique | list }}"
+service_cert_machines: "{{ service_cert_hosts | map('extract', groups) | flatten | map('extract', hostvars, 'ansible_host') | unique | list }}"

@@ -35,8 +35,8 @@ deploy/runtime user; services no longer run as root.
 ## Provision and configure
 
 Order matters — provisioning creates the users and dirs that certs and the
-backend role rely on, and certs must run before backend so the media cert
-paths in the env file resolve. All ansible commands run from `provision/`:
+backend role rely on, and certs must run before backend so the TLS cert
+paths in the env files resolve. All ansible commands run from `provision/`:
 
 ```bash
 cd provision
@@ -94,12 +94,15 @@ stream server with `host` = `<stream-ip>:4433`, assign the application to
 it, and set `cert_hash` to the current media cert hash:
 
 ```bash
-openssl x509 -in provision/certs/server.crt -outform DER | sha256sum | cut -d' ' -f1
+cat provision/certs/media.sha256
 ```
+
+(`certs.yml` writes this hex SHA-256 of the media cert's DER encoding next to
+`media.crt` every run.)
 
 Client auth additionally requires the `stream_admin_req_opts` fix in the
 stream_server repo (Req TLS verification against the backend's
-self-signed endpoint — pin the media cert as CA).
+self-signed endpoint — pin the service cert as CA).
 
 The same trio works for `signaling_server` (authenticate as
 `signaling_server@<host>`):
@@ -126,7 +129,7 @@ claim is checked against it) — and assign the application to it. Unlike
 stream_server there is no `cert_hash` to set.
 
 Browser caveat: clients connect to `wss://<signaling-ip>:4001` directly
-and the media cert is self-signed, so users must accept the certificate
+and the service cert is self-signed, so users must accept the certificate
 for `<signaling-ip>:4001` separately — cert exceptions are scoped per
 host:port, so accepting it on `:8443` does not cover `:4001` (visiting
 `https://<signaling-ip>:4001` once and accepting the warning is enough).
@@ -157,34 +160,59 @@ flips `/var/www/frontend/current` (releases under
 restart — nginx resolves `current` per request, and the `frontend` user has
 no sudoers rule.
 
-## Cert renewal (12-day media cert)
+## Cert renewal
 
-The self-signed media cert must stay ≤13 days for WebTransport
-`serverCertificateHashes` pinning. To renew:
+Two certs, two cadences: the 12-day **media cert**
+(`media.crt`/`media.key`, `stream_server` only — WebTransport
+`serverCertificateHashes` pinning needs ≤13 days) and the long-lived
+**service cert** (`server.crt`/`server.key`, shared by `backend`,
+`signaling_server`, and the frontend nginx). `certs.yml` also writes
+`provision/certs/media.sha256` — the hex SHA-256 of `media.crt`'s DER
+encoding, ready for the admin portal's `cert_hash` field.
+
+### Media cert (~every 12 days)
 
 ```bash
 ansible-playbook -i hosts certs.yml      # from provision/
-ansible-playbook -i hosts backend.yml
-ansible-playbook -i hosts stream_server.yml
-ansible-playbook -i hosts signaling_server.yml
 ```
 
-Then refresh the stream server's `cert_hash` record in the backend's admin
-DB — WebTransport clients pin `serverCertificateHashes` served from that
-record, so a stale hash rejects every client after rotation:
+Then update the stream server's `cert_hash` record — WebTransport clients
+pin `serverCertificateHashes` served from the backend's admin data, so a
+stale hash rejects every client after rotation. In the stream server
+admin portal (`https://<backend-ip>/stream-server-admin/stream-servers`)
+set `cert_hash` to the new media cert hash:
 
 ```bash
-scripts/refresh_stream_cert_hash.sh <backend-ip> <stream-ip>:4433   # from deploys/
+cat provision/certs/media.sha256
 ```
 
-Update the DB before restarting the service so the bad-creds window is
-just the restart latency. Restart the services that read the cert
-(`sudo systemctl restart backend` as the `backend` user, likewise
-`stream_server` and `signaling_server` as their app users) and reload
-nginx on the frontend host
+Update the record before restarting the service so the bad-creds window is
+just the restart latency, then `sudo systemctl restart stream_server` as
+the `stream_server` user. No other service is touched — the service cert
+is unchanged by routine media rotations.
+
+### Service cert (~yearly)
+
+The service cert's validity is pinned by `service_cert_not_after` — an
+absolute ASN.1 time in `provision/roles/certs/defaults/main.yml` — so
+routine `certs.yml` runs leave it alone. To renew, bump that date ~1 year
+out, then re-distribute:
+
+```bash
+ansible-playbook -i hosts certs.yml      # from provision/
+```
+
+Restart `backend` and `signaling_server` as their app users (each reads
+the cert/key at boot) and reload nginx on the frontend host
 (`ssh root@<host> systemctl reload nginx` — the `frontend` user has no
 sudoers rule, and a cert change alone doesn't trigger the role's reload
-handler). No automatic renewal yet.
+handler). No `cert_hash` update is needed. There is no automatic renewal —
+the cert expires silently if the date isn't bumped.
+
+Migration note: the first `certs.yml` run after the media/service split
+regenerates both certs — expect one browser re-prompt on `:8443`/`:4001`
+and one `cert_hash` refresh. After that, only the media cert rotates on
+the 12-day schedule.
 
 ## Adding another app
 
@@ -192,8 +220,9 @@ handler). No automatic renewal yet.
    (`ansible_host`, `host`, `ansible_user=root`).
 2. Create `provision/group_vars/<slot>.yml` with `app_name`/`app_service` (plus
    overrides: `app_extra_groups`, `app_home`, `app_directories`).
-3. If it terminates TLS, add the slot to `media_cert_hosts` in
-   `roles/certs/defaults/main.yml` and to the `certs.yml` play hosts.
+3. If it terminates TLS, add the slot to `service_cert_hosts` in
+   `roles/certs/defaults/main.yml` (or `media_cert_hosts` for a
+   WebTransport media endpoint) and to the `certs.yml` play hosts.
 4. Write `roles/<slot>/` rendering `/etc/<slot>/<slot>.env` and
    `/etc/systemd/system/<slot>.service`.
 5. Add `<slot>.yml` and import it in `site.yml`.

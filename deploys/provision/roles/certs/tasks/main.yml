@@ -13,7 +13,7 @@
 
 - name: Generate EC private key (prime256v1) for the media cert
   community.crypto.openssl_privatekey:
-    path: "{{ certs_local_dir }}/server.key"
+    path: "{{ certs_local_dir }}/media.key"
     type: ECC
     curve: secp256r1
     mode: "0600"
@@ -23,22 +23,60 @@
 
 - name: Generate CSR for the media certificate
   community.crypto.openssl_csr:
-    path: "{{ certs_local_dir }}/server.csr"
-    privatekey_path: "{{ certs_local_dir }}/server.key"
+    path: "{{ certs_local_dir }}/media.csr"
+    privatekey_path: "{{ certs_local_dir }}/media.key"
     subject:
       CN: localhost
-    subject_alt_name: "DNS:localhost,IP:127.0.0.1,IP:{{ groups['all'] | map('extract', hostvars, 'host') | join(',IP:') }}"
+    subject_alt_name: "DNS:localhost,IP:127.0.0.1,IP:{{ media_cert_hosts | map('extract', groups) | flatten | map('extract', hostvars, 'host') | unique | join(',IP:') }}"
   delegate_to: localhost
   become: false
   run_once: true
 
 - name: Generate self-signed media certificate (12 days, WebTransport pinning limit)
   community.crypto.x509_certificate:
+    path: "{{ certs_local_dir }}/media.crt"
+    csr_path: "{{ certs_local_dir }}/media.csr"
+    privatekey_path: "{{ certs_local_dir }}/media.key"
+    provider: selfsigned
+    selfsigned_not_after: "+12d"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Write media cert SHA-256 (DER hex) to media.sha256
+  ansible.builtin.shell: openssl x509 -in {{ certs_local_dir }}/media.crt -outform DER | sha256sum | cut -d' ' -f1 > {{ certs_local_dir }}/media.sha256
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Generate EC private key (prime256v1) for the service cert
+  community.crypto.openssl_privatekey:
+    path: "{{ certs_local_dir }}/server.key"
+    type: ECC
+    curve: secp256r1
+    mode: "0600"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Generate CSR for the service certificate
+  community.crypto.openssl_csr:
+    path: "{{ certs_local_dir }}/server.csr"
+    privatekey_path: "{{ certs_local_dir }}/server.key"
+    subject:
+      CN: localhost
+    subject_alt_name: "DNS:localhost,IP:127.0.0.1,IP:{{ service_cert_hosts | map('extract', groups) | flatten | map('extract', hostvars, 'host') | unique | join(',IP:') }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Generate self-signed service certificate (renew by bumping service_cert_not_after)
+  community.crypto.x509_certificate:
     path: "{{ certs_local_dir }}/server.crt"
     csr_path: "{{ certs_local_dir }}/server.csr"
     privatekey_path: "{{ certs_local_dir }}/server.key"
     provider: selfsigned
-    selfsigned_not_after: "+12d"
+    selfsigned_not_after: "{{ service_cert_not_after }}"
   delegate_to: localhost
   become: false
   run_once: true
@@ -50,8 +88,8 @@
 
 - name: Distribute media certificate
   ansible.builtin.copy:
-    src: "{{ certs_local_dir }}/server.crt"
-    dest: /etc/ssl/certs/server.crt
+    src: "{{ certs_local_dir }}/media.crt"
+    dest: /etc/ssl/certs/media.crt
     owner: root
     group: ssl-cert
     mode: "0644"
@@ -59,10 +97,50 @@
 
 - name: Distribute media private key
   ansible.builtin.copy:
-    src: "{{ certs_local_dir }}/server.key"
-    dest: /etc/ssl/private/server.key
+    src: "{{ certs_local_dir }}/media.key"
+    dest: /etc/ssl/private/media.key
     owner: root
     group: ssl-cert
     mode: "0640"
   when: app_name in media_cert_hosts
   no_log: true
+
+- name: Distribute service certificate
+  ansible.builtin.copy:
+    src: "{{ certs_local_dir }}/server.crt"
+    dest: /etc/ssl/certs/server.crt
+    owner: root
+    group: ssl-cert
+    mode: "0644"
+  when: app_name in service_cert_hosts
+
+- name: Distribute service private key
+  ansible.builtin.copy:
+    src: "{{ certs_local_dir }}/server.key"
+    dest: /etc/ssl/private/server.key
+    owner: root
+    group: ssl-cert
+    mode: "0640"
+  when: app_name in service_cert_hosts
+  no_log: true
+
+# Removal is keyed on the physical machine (ansible_host), not app_name: when
+# several slots share a host, the machine legitimately holds both pairs and a
+# slot-scoped absent task would delete a cert a co-located slot still serves.
+- name: Remove service cert material from machines that serve no service slot
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/ssl/private/server.key
+    - /etc/ssl/certs/server.crt
+  when: ansible_host not in service_cert_machines
+
+- name: Remove media cert material from machines that serve no media slot
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/ssl/private/media.key
+    - /etc/ssl/certs/media.crt
+  when: ansible_host not in media_cert_machines
