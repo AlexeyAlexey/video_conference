@@ -118,3 +118,12 @@ config :phoenix_live_view,
 
 # Disable swoosh api client as it is only required for production adapters.
 config :swoosh, :api_client, false
+
+# WARNING: TLS verification is disabled for outbound calls to stream/signaling
+# services so self-signed certificates are accepted. Do NOT use this config
+# for a real production environment — pin the service cert instead.
+config :video_conference, :stream_service_rest_api,
+  connect_options: [transport_opts: [verify: :verify_none]]
+
+config :video_conference, :signaling_service_rest_api,
+  connect_options: [transport_opts: [verify: :verify_none]]
