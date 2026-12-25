@@ -49,6 +49,8 @@ Copy `.env.example` to `.env` and `.env.test.example` to `.env.test`, then adjus
 | `PORT` | HTTP port (default `4000`) |
 | `DATABASE_PATH` | Path to the SQLite database file |
 | `STREAM_SERVER_ADMIN_DATABASE_PATH` | Path to the stream server admin portal SQLite database file (separate `StreamServerAdminPortal.Repo`) |
+| `SIGNALING_SERVER_ADMIN_DATABASE_PATH` | Path to the signaling server admin portal SQLite database file (separate `SignalingServerAdminPortal.Repo`) |
+| `SIGNALING_SERVER_SOCKET_SCHEME` | `ws` / `wss` scheme baked into the `uri` returned by the signaling portal's `shared-link-connection-credentials` API |
 | `DEFAULT_STREAM_SERVER_APP_ID` | Optional UUID for the seeded default portal application (read at migration time; unset = random) |
 | `DEFAULT_STREAM_SERVER_API_KEY` | Optional secret for the seeded default portal API key (read at migration time; unset = random `ssak_...`) |
 | `SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY` | Secret used to encrypt stored stream server private keys (generate with `mix phx.gen.secret`) |
@@ -252,6 +254,13 @@ See [release requirements](https://hexdocs.pm/mix/Mix.Tasks.Release.html#module-
 
 ## Deployment
 
+The [`deploys`](../deploys) project automates all of this — an Ansible project
+provisions the host (app user, FHS dirs, TLS cert, env file, systemd unit) and
+release scripts build, push, and activate releases. See
+[deploys/README.md](../deploys/README.md) and the
+[Deploy scripts](#deploy-scripts) section below. The subsections here describe
+the equivalent manual steps.
+
 ### Copying a release out of a container
 
 `docker create` creates a container from an image without starting it:
@@ -296,24 +305,31 @@ tar -xvf video_conference.tar.gz
 
 ```bash
 cd /etc/systemd/system/
-nano video_conference.service
+nano backend.service
 ```
 
 ```ini
 [Unit]
-Description=Video conference app
+Description=Video conference backend
 
 [Service]
 Type=simple
-User=root
-WorkingDirectory=/home/video_conference/app
-ExecStart=/home/video_conference/app/bin/video_conference start
-ExecStop=/home/video_conference/app/bin/video_conference stop
+User=backend
+Environment=HOME=/var/lib/backend
+Environment=ERL_CRASH_DUMP=/var/lib/backend/erl_crash.dump
+EnvironmentFile=/etc/backend/backend.env
+WorkingDirectory=/opt/backend/current/app
+ExecStart=/opt/backend/current/app/bin/backend start
+ExecStop=/opt/backend/current/app/bin/backend stop
+AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=on-failure
-EnvironmentFile=/home/env/video_conference
+RestartSec=5s
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=video_conference
+SyslogIdentifier=backend
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/var/lib/backend
 
 [Install]
 WantedBy=multi-user.target
@@ -321,23 +337,34 @@ WantedBy=multi-user.target
 
 More parameters: [execution environment configuration](https://manpages.debian.org/trixie/systemd/systemd.exec.5.en.html)
 
-`EnvironmentFile` is used to set environment variables — `/home/env/video_conference`:
+`User=backend` runs the release as the dedicated app user — `HOME=/var/lib/backend`
+gives the BEAM a writable home (crash dumps, cookie). `AmbientCapabilities` lets
+the unprivileged user bind `:443` (drop it when serving on a port ≥ 1024).
+`ProtectSystem=strict` + `ReadWritePaths` confines writes to the app state dir.
+
+`EnvironmentFile` is used to set environment variables — `/etc/backend/backend.env`
+(owned `root:backend`, mode `0640`):
 
 ```bash
 PHX_SERVER=true
 PHX_HOST="your IP"
-PORT=4040
+PORT=443
 JWT_SECRET="generate_a_random_secret"
 SECRET_KEY_BASE="generate_with_mix_phx_gen_secret"
-SSL_KEY_PATH=/home/certs/server.key
-SSL_CERT_PATH=/home/certs/server.crt
+SECRET_KEY_TO_ENCRYPT_PRIVATE_KEY="generate_with_mix_phx_gen_secret"
+SSL_KEY_PATH=/etc/ssl/private/server.key
+SSL_CERT_PATH=/etc/ssl/certs/server.crt
+SIGNALING_SERVER_SOCKET_SCHEME=wss
+DATABASE_PATH=/var/lib/backend/prod.db
+STREAM_SERVER_ADMIN_DATABASE_PATH=/var/lib/backend/stream_server_admin.db
+SIGNALING_SERVER_ADMIN_DATABASE_PATH=/var/lib/backend/signaling_server_admin.db
 ```
 
 Set ownership and permissions:
 
 ```bash
-sudo chown root:root video_conference.service
-sudo chmod 644 video_conference.service
+sudo chown root:root backend.service
+sudo chmod 644 backend.service
 ```
 
 Apply changes and manage the service:
@@ -345,11 +372,11 @@ Apply changes and manage the service:
 ```bash
 sudo systemctl daemon-reload
 
-systemctl start video_conference
-systemctl stop video_conference
-systemctl restart video_conference
-systemctl status video_conference
-systemctl enable video_conference
+systemctl start backend
+systemctl stop backend
+systemctl restart backend
+systemctl status backend
+systemctl enable backend
 ```
 
 ## Certificates
@@ -381,7 +408,7 @@ StandardError=journal
 view the app logs with:
 
 ```bash
-journalctl -fu video_conference.service
+journalctl -fu backend.service
 ```
 
 ### Log rotation
@@ -391,38 +418,44 @@ If the service uses:
 ```ini
 StandardOutput=journal
 StandardError=journal
-SyslogIdentifier=video_conference
+SyslogIdentifier=backend
 ```
 
 you can use `logrotate` and `rsyslog`.
 
 ## Deploy scripts
 
-A couple of simple bash scripts live in the `deploys` folder. Make them executable:
+The release lifecycle scripts live in [`deploys/scripts/`](../deploys/scripts)
+(run them from `deploys/`). The pipeline is three decoupled steps — build a
+tarball locally, push it to the host, flip the `current` symlink. Remote
+access is SSH as `backend@<host>` with the deploy admin key installed by
+`provision.yml` — never root.
+
+Build a release into a local folder (via `Dockerfile.deb12` + Docker):
 
 ```bash
-chmod +x ./gen_release.sh
-chmod +x ./copy_to_remote.sh
-chmod +x ./switch_to_release.sh
+cd ../deploys
+scripts/gen_release.sh ../backend /tmp/backend/releases
+# creates /tmp/backend/releases/<timestamp>/app.tar.gz
 ```
 
-Generate a release into a local folder:
+Copy a release to a remote server (extracts under
+`/opt/backend/releases/<timestamp>/`):
 
 ```bash
-./gen_release.sh "/absolute/path/to/local/folder"
+scripts/push_release.sh backend <host-ip> /tmp/backend/releases [timestamp]
 ```
 
-Copy a release to a remote server:
+Activate a release — flips `/opt/backend/current`, sources
+`/etc/backend/backend.env`, runs `bin/migrate`, and restarts
+`backend.service` (authorized by the app user's polkit rule — no sudo):
 
 ```bash
-./copy_to_remote.sh remote_user remote_host local_release_dir release_name remote_release_dir
-
-./copy_to_remote.sh root "xx.xx.xx.xx" "/absolute/path/to/local/folder/with/release" "20260428_184535" "/absolute/path/to/folder/on/remote/server"
+scripts/switch_release.sh backend <host-ip> [timestamp]
 ```
 
-Switch releases on the remote server:
+Omit `[timestamp]` on push/switch to use the newest release. Rollback:
+re-run `switch_release.sh` with an older timestamp.
 
-```bash
-./switch_to_release.sh remote_user remote_host release
-./switch_to_release.sh root "xx.xx.xx.xx" 20260428_184535
-```
+See [deploys/README.md](../deploys/README.md) for host provisioning,
+certificates, and the full workflow.

@@ -303,9 +303,37 @@ npx cap copy android
 
 ### Release
 
+The release lifecycle scripts live in
+[`deploys/scripts/`](../deploys/scripts) (run them from `deploys/`). The
+frontend is static content served by nginx from
+`/var/www/frontend/current/app` (TLS on `:8443`, with `/phones`, `/phone_book`,
+`/shared_link`, `/conference`, `/socket`, `/live` proxied same-origin to the
+backend host).
+
+Every `VITE_*` build var is forwarded to the Docker build — export them
+first, pointing at the frontend's own public origin:
+
 ```bash
-./gen_release.sh "/absolute/path/to/local/folder"
+export VITE_SCHEMA=https VITE_HOST=<host-ip> VITE_PORT=8443
+export VITE_MANAGER_WEBSOCKET_SERVER_PROTOCOL=wss
+export VITE_MANAGER_HTTP_SERVER_PROTOCOL=https
+export VITE_MANAGER_SERVER_HOST=<host-ip>
+export VITE_MANAGER_SERVER_PORT=8443
+export VITE_MANAGER_HTTP_SERVER_PORT=8443
+
+cd ../deploys
+scripts/gen_release_frontend.sh ../frontend /tmp/frontend/releases
+scripts/push_release_frontend.sh <host-ip> /tmp/frontend/releases [timestamp]
+scripts/switch_release_frontend.sh <host-ip> [timestamp]
 ```
+
+Pushes land under `/var/www/frontend/releases/` as `frontend@<host>`; a
+switch only flips the `current` symlink (no env file, no restart — nginx
+resolves it per request). Omit `[timestamp]` to use the newest release.
+Change any `VITE_*` value and the bundle must be rebuilt.
+
+See [deploys/README.md](../deploys/README.md) for host provisioning and the
+full workflow.
 
 ### Notes
 

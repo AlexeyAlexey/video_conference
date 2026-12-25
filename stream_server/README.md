@@ -191,9 +191,13 @@ docker load -i stream_server-app.tar
 
 ## Deploying to a remote server
 
-The scripts in `deploys/` automate building a release with Docker,
-copying it to a server, and switching a symlink to the new release.
-This is a quick example — in production, review which system user,
+The [`deploys`](../deploys) project automates deployment: an Ansible project
+provisions the host (the `stream_server` app user, FHS dirs, the media TLS
+cert, `/etc/stream_server/stream_server.env`, `stream_server.service`), and
+the release scripts build, push, and activate releases — see
+[Deploy scripts](#deploy-scripts) below and
+[deploys/README.md](../deploys/README.md). The subsections here describe the
+equivalent manual steps — in production, review which system user,
 directories, and permissions are appropriate for your setup.
 
 ### Extracting the release from the image
@@ -234,19 +238,26 @@ nano /etc/systemd/system/stream_server.service
 
 ```ini
 [Unit]
-Description=Http3 Server
+Description=Video conference stream server
 
 [Service]
 Type=simple
-User=root
-WorkingDirectory=/home/stream_server/app
-ExecStart=/home/stream_server/app/bin/stream_server start
-ExecStop=/home/stream_server/app/bin/stream_server stop
+User=stream_server
+Environment=HOME=/var/lib/stream_server
+Environment=ERL_CRASH_DUMP=/var/lib/stream_server/erl_crash.dump
+EnvironmentFile=/etc/stream_server/stream_server.env
+WorkingDirectory=/opt/stream_server/current/app
+ExecStart=/opt/stream_server/current/app/bin/stream_server start
+ExecStop=/opt/stream_server/current/app/bin/stream_server stop
 Restart=on-failure
-EnvironmentFile=/home/env/stream_server
+RestartSec=5s
 StandardOutput=journal
 StandardError=journal
 SyslogIdentifier=stream_server
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ReadWritePaths=/var/lib/stream_server
 
 [Install]
 WantedBy=multi-user.target
@@ -255,16 +266,17 @@ WantedBy=multi-user.target
 See `man systemd.exec` for more
 [execution environment options](https://manpages.debian.org/trixie/systemd/systemd.exec.5.en.html).
 
-The `EnvironmentFile` (`/home/env/stream_server`) provides the runtime
-environment variables:
+The `EnvironmentFile` (`/etc/stream_server/stream_server.env`, owned
+`root:stream_server` mode `0640`) provides the runtime environment
+variables:
 
 ```
 MIX_ENV=prod
 HOST="your ip"
 PORT=4433
-STREAM_ADMIN_URL="http://your-backend:4000"
-SSL_KEY_PATH=/home/certs/server.key
-SSL_CERT_PATH=/home/certs/server.crt
+STREAM_ADMIN_URL="https://your-backend"
+SSL_KEY_PATH=/etc/ssl/private/media.key
+SSL_CERT_PATH=/etc/ssl/certs/media.crt
 ```
 
 Set ownership and permissions, then enable the service:
@@ -295,32 +307,32 @@ With `StandardOutput=journal` / `StandardError=journal` /
 
 ### Deploy scripts
 
-Make the scripts executable:
+The release lifecycle scripts live in [`deploys/scripts/`](../deploys/scripts)
+(run them from `deploys/`). Remote access is SSH as `stream_server@<host>`
+with the deploy admin key installed by `provision.yml` — never root.
 
 ```bash
-chmod +x ./deploys/gen_release.sh ./deploys/copy_to_remote.sh ./deploys/switch_to_release.sh
+cd ../deploys
+scripts/gen_release.sh ../stream_server /tmp/stream_server/releases
+scripts/push_release.sh stream_server <host-ip> /tmp/stream_server/releases [timestamp]
+scripts/switch_release.sh stream_server <host-ip> [timestamp]
 ```
 
-Build a release into a local folder (via Docker):
+The release ships no `bin/migrate`, so a switch only flips
+`/opt/stream_server/current` and restarts `stream_server.service`
+(authorized by the app user's polkit rule — no sudo). Omit `[timestamp]` to
+use the newest release; re-run with an older one to roll back. The service
+binds `HOST:PORT` on **UDP+TCP** — make sure the host/cloud firewall allows
+inbound UDP 4433.
 
-```bash
-./deploys/gen_release.sh "/absolute/path/to/local/folder"
-# creates a timestamped release, e.g. 20260428_184535
-```
-
-Copy a release to a remote server:
-
-```bash
-./deploys/copy_to_remote.sh remote_user remote_host local_release_dir release_name remote_release_dir
-./deploys/copy_to_remote.sh root "xx.xx.xx.xx" "/absolute/path/to/local/folder/with/release" "20260428_184535" "/absolute/path/to/folder/on/remote/server"
-```
-
-Switch the live symlink to another release on the remote server:
-
-```bash
-./deploys/switch_to_release.sh remote_user remote_host release
-./deploys/switch_to_release.sh root "xx.xx.xx.xx" 20260428_184535
-```
+**Media cert rotation:** `certs.yml` generates the 12-day `media.crt` /
+`media.key` pair (WebTransport `serverCertificateHashes` pinning needs a
+short-lived cert) and writes its DER SHA-256 to
+`deploys/provision/certs/media.sha256`. On renewal, re-run `certs.yml`, set
+the stream server's `cert_hash` in the backend admin portal
+(`/stream-server-admin/stream-servers`) to that value, then restart
+`stream_server.service`. See [deploys/README.md](../deploys/README.md) for
+the full procedure.
 
 ## Ringtone
 

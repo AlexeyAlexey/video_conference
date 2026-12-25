@@ -16,6 +16,7 @@ This is a **monorepo** containing all the apps that make up the stack. Each app 
 | Stream server | [`stream_server/`](stream_server/) | Elixir HTTP/3 (WebTransport) media relay built on `wtransport` — authenticated rooms that fan out audio/video packets | [stream_server/README.md](stream_server/README.md) |
 | Signaling server | [`signaling_server/`](signaling_server/) | Phoenix WebSocket channel for shared-link conferences — verifies join JWTs, tracks each conference's participant roster, relays name/mute state between participants | [signaling_server/README.md](signaling_server/README.md) |
 | Docker | [`docker/`](docker/) | Docker Compose stack that runs all three apps together behind nginx (local dev all-in-one setup) | [docker/README.md](docker/README.md) |
+| Deploys | [`deploys/`](deploys/) | Ansible project + release scripts — provisions hosts (per-app users, FHS dirs, certs, systemd units, nginx) and builds/pushes/activates releases | [deploys/README.md](deploys/README.md) |
 
 ## How it works
 
@@ -46,7 +47,8 @@ Browser ── WebSocket (Phoenix Channel) ──▶ signaling_server
   - [frontend/README.md](frontend/README.md) — `npm install`, `npm run dev`, Vitest
   - [backend/README.md](backend/README.md) — `dotenv -e .env iex -S mix phx.server`, `dotenv -e .env.test mix test`
   - [stream_server/README.md](stream_server/README.md) — `dotenv -e .env iex -S mix` (requires a Rust toolchain for the `wtransport` NIF)
-  - [signaling_server/README.md](signaling_server/README.md) — `dotenv -e .env mix phx.server`, `dotenv -e .env.test mix test` (requires `JWT_PUBLIC_KEY`)
+  - [signaling_server/README.md](signaling_server/README.md) — `dotenv -e .env mix phx.server`, `dotenv -e .env.test mix test` (requires `SIGNALING_ADMIN_URL` + `SIGNALING_SERVER_HOST`)
+- **Production deployment:** the [deploys/](deploys/) project provisions Debian/Ubuntu hosts with Ansible and ships releases via build/push/switch scripts — see [deploys/README.md](deploys/README.md).
 
 ## Initializing a fresh deployment
 
@@ -59,9 +61,8 @@ Start the backend first (`cd backend && mix setup`), then run the four
 `mix init.*` tasks below in order — each prints the values the next one needs
 (every task also accepts `--output-format json` for scripting). For a local
 deployment, `backend/init.sh` runs the whole sequence in one shot — it chains
-the outputs, starts `mix phx.server` for the last step, and can write the
-`ssak_` secret to a file (`./init.sh --ssak-file ../stream_server/ssak_key`;
-see `./init.sh --help`):
+the outputs and starts `mix phx.server` for the last step (see
+`./init.sh --help`):
 
 ```bash
 cd backend
@@ -84,9 +85,7 @@ dotenv -e .env mix init.admin.signing_key [--host http://localhost:4000]
 ```
 
 - The `aak_` and `ssak_` secrets are printed **once** and never stored — save
-  them. The `ssak_` value goes into `stream_server/ssak_key` (see
-  `stream_server/ssak_key.example`); that file is what
-  `STREAM_ADMIN_API_KEY_FILE` points at in the stream server's `.env`.
+  them.
 - `--cert-hash` (task 3) is the SHA-256 hash of the stream server's TLS
   certificate — needed when it uses a self-signed cert (see
   [stream_server/README.md](stream_server/README.md) for how to compute it).
@@ -108,13 +107,9 @@ cp .env.example .env
 # edit .env:
 #   SSL_KEY_PATH / SSL_CERT_PATH   — TLS cert (self-signed must be <= 14 days valid)
 #   STREAM_ADMIN_URL=http://localhost:4000
-#   STREAM_ADMIN_API_KEY_FILE=<abs path>/stream_server/ssak_key
 mix deps.get
 dotenv -e .env iex -S mix        # listens on HOST:PORT (default 4433, UDP/QUIC)
 ```
-
-The `ssak_` secret lives in `stream_server/ssak_key`; the file is re-read every
-~10s, so rotating the key is just rewriting it — no restart needed.
 
 ### Frontend
 
