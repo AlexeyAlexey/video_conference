@@ -116,6 +116,11 @@ SSL_CERT_PATH=/path/to/server.crt
 STREAM_ADMIN_URL="http://localhost:4000"  # Backend base URL hosting the stream server admin portal
 ```
 
+`config/runtime.exs` also sets `:stream_admin_req_opts` with
+`connect_options: [transport_opts: [verify: :verify_none]]` so requests
+to `STREAM_ADMIN_URL` accept self-signed certificates. You should NOT
+enable this in a production env.
+
 ### Certificate Requirements
 - Self-signed certificates supported (for dev)
 - Validity limited to ≤13 days (browser requirement)

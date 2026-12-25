@@ -62,6 +62,20 @@ dotenv -e .env iex -S mix
 | `SSL_CERT_PATH` | yes | Path to the TLS certificate |
 | `STREAM_ADMIN_URL` | yes | Base URL of the stream server admin portal |
 
+### Self-signed admin portal certificate
+
+`config/runtime.exs` configures `Req` to accept self-signed
+certificates for `STREAM_ADMIN_URL` requests (needed when the admin
+portal is served over HTTPS without a trusted cert):
+
+```elixir
+config :stream_server, :stream_admin_req_opts,
+  connect_options: [transport_opts: [verify: :verify_none]]
+```
+
+**Do not enable this in a production env** — it disables TLS peer
+verification for every request to the admin portal.
+
 ## TLS certificates
 
 ### mkcert
