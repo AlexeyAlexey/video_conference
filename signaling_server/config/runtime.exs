@@ -89,8 +89,8 @@ if config_env() == :prod do
   # fetch does not verify TLS. The endpoint is unauthenticated anyway: only
   # public keys are fetched, and join authorization is enforced by JWT
   # signature checks downstream.
-  config :signaling_server, :signaling_admin_req_opts,
-    connect_options: [transport_opts: [verify: :verify_none]]
+  config :signaling_server, :signaling_admin_req_opts, connect_options: [transport_opts: []]
+  # connect_options: [transport_opts: [verify: :verify_none]]
 
   # ## Configuring the mailer
   #

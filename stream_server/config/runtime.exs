@@ -38,5 +38,5 @@ end
 
 # Accept self-signed certificates for STREAM_ADMIN_URL requests.
 # You should NOT enable this in a production env.
-config :stream_server, :stream_admin_req_opts,
-  connect_options: [transport_opts: [verify: :verify_none]]
+config :stream_server, :stream_admin_req_opts, connect_options: [transport_opts: []]
+# connect_options: [transport_opts: [verify: :verify_none]]
