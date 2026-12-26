@@ -3,7 +3,9 @@
 Ansible project + release scripts that deploy the videoconference stack onto
 Ubuntu/Debian hosts using FHS paths and per-app users. Each app slot
 (`backend`, `stream_server`, `signaling_server`, `frontend`) gets its own
-deploy/runtime user; services no longer run as root.
+deploy/runtime user; services no longer run as root. A fifth slot,
+`ca_local`, is a file-based certificate authority — a user on one managed
+host, no service.
 
 ## Layout
 
@@ -17,13 +19,15 @@ deploy/runtime user; services no longer run as root.
     `signaling_server.yml`, `frontend.yml`, `site.yml` — playbooks
   - `roles/users`, `roles/certs`, `roles/backend`, `roles/stream_server`,
     `roles/signaling_server`, `roles/frontend` — roles
-  - `certs/` — TLS material generated on the control node (gitignored)
+  - `certs/` — control-node staging for CSRs and CA-signed certs
+    (gitignored); private keys never leave their host
 - `scripts/` — release lifecycle helpers (run from this directory)
 
 ## Prerequisites
 
 - ansible-core plus the `community.crypto` and `ansible.posix` collections on
-  the control node, and `python3-cryptography`
+  the control node, and `python3-cryptography` there (`certs.yml` installs
+  it on managed hosts itself)
 - root SSH access to each target host (`ansible_user=root` in
   `provision/hosts`)
 - `ANSIBLE_VAULT_PASSWORD_FILE` pointing at the vault password file
@@ -41,7 +45,7 @@ paths in the env files resolve. All ansible commands run from `provision/`:
 ```bash
 cd provision
 ansible-playbook -i hosts provision.yml   # app users, FHS dirs, polkit rules
-ansible-playbook -i hosts certs.yml       # generate on control node, distribute
+ansible-playbook -i hosts certs.yml       # per-host keys/CSRs -> sign on ca_local -> distribute + trust
 ansible-playbook -i hosts backend.yml     # /etc/backend/backend.env + backend.service
 ansible-playbook -i hosts stream_server.yml  # env + stream_server.service (UDP+TCP 4433)
 ansible-playbook -i hosts signaling_server.yml  # env + signaling_server.service (TCP 4001)
@@ -101,12 +105,12 @@ it, and set `cert_hash` to the current media cert hash:
 cat provision/certs/media.sha256
 ```
 
-(`certs.yml` writes this hex SHA-256 of the media cert's DER encoding next to
-`media.crt` every run.)
+(`certs.yml` writes this hex SHA-256 of the media cert's DER encoding to
+`provision/certs/media.sha256` every run.)
 
 Client auth additionally requires the `stream_admin_req_opts` fix in the
-stream_server repo (Req TLS verification against the backend's
-self-signed endpoint — pin the service cert as CA).
+stream_server repo (Req TLS verification against the backend endpoint —
+which now chains to `ca_local` in the host's system trust store).
 
 The same trio works for `signaling_server` (authenticate as
 `signaling_server@<host>`):
@@ -132,11 +136,9 @@ backend's signaling server admin portal create the server with `host` =
 claim is checked against it) — and assign the application to it. Unlike
 stream_server there is no `cert_hash` to set.
 
-Browser caveat: clients connect to `wss://<signaling-ip>:4001` directly
-and the service cert is self-signed, so users must accept the certificate
-for `<signaling-ip>:4001` separately — cert exceptions are scoped per
-host:port, so accepting it on `:8443` does not cover `:4001` (visiting
-`https://<signaling-ip>:4001` once and accepting the warning is enough).
+Clients connect to `wss://<signaling-ip>:4001` directly — like every other
+endpoint it is covered by the one-time `ca_local.crt` import (see
+[Certificates](#certificates)); no per-port exception is needed.
 
 The `frontend` slot is a static site with its own script trio
 (`*_frontend.sh` — same pipeline, no `<app>` arg). `gen_release_frontend.sh`
@@ -164,15 +166,56 @@ flips `/var/www/frontend/current` (releases under
 restart — nginx resolves `current` per request, and the `frontend` user has
 no polkit rule.
 
-## Cert renewal
+## Certificates
 
-Two certs, two cadences: the 12-day **media cert**
-(`media.crt`/`media.key`, `stream_server` only — WebTransport
-`serverCertificateHashes` pinning needs ≤13 days) and the long-lived
-**service cert** (`server.crt`/`server.key`, shared by `backend`,
-`signaling_server`, and the frontend nginx). `certs.yml` also writes
-`provision/certs/media.sha256` — the hex SHA-256 of `media.crt`'s DER
-encoding, ready for the admin portal's `cert_hash` field.
+All TLS leaves are issued by a local root CA, `ca_local`, whose key lives
+on the single `ca_local` inventory host under `/var/lib/ca_local/` (owned
+by the `ca_local` user, mode `0600`) and never leaves that machine — the
+control node holds no signing key. Each TLS-terminating host generates its
+own EC (secp256r1) private key in place under `/etc/ssl/private/` — keys
+are never transmitted or copied; only CSRs and signed certs transit the
+control node (`provision/certs/csr/` and `provision/certs/issued/`).
+
+Two leaf kinds: the 12-day **media cert** (`media.crt`/`media.key`,
+`stream_server` only — WebTransport `serverCertificateHashes` pinning
+needs ≤13 days) and **service leaves** (one `server.crt`/`server.key` per
+`backend`, `signaling_server`, and `frontend` host, SAN covering only that
+host). `certs.yml` also writes `provision/certs/media.sha256` — the hex
+SHA-256 of the media cert's DER encoding, ready for the admin portal's
+`cert_hash` field.
+
+### Trusting the CA
+
+Every managed host gets `ca_local.crt` under
+`/usr/local/share/ca-certificates/` plus `update-ca-certificates`, so
+service-to-service TLS (e.g. stream_server → backend) validates out of the
+box. Each **user** imports the root once into their browser/OS trust store
+— it covers the frontend (`:8443`), the signaling endpoint (`:4001`), and
+any future endpoint, replacing per `host:port` exceptions. Until they do,
+requests fail with `ERR_CERT_AUTHORITY_INVALID`.
+
+The public root cert to import:
+
+```bash
+cat provision/certs/issued/ca_local.crt
+```
+
+Per-browser steps:
+
+- **Chrome/Edge**: Settings → Privacy & security → Security → Manage
+  certificates → Authorities → Import, check "Trust this certificate for
+  identifying websites".
+- **Firefox**: Settings → Privacy & Security → Certificates → View
+  Certificates → Authorities → Import, check "Trust this CA to identify
+  websites". (Firefox keeps its own trust store — importing into the OS
+  store does not cover it.)
+- **OS trust store** (covers curl, desktop apps, most Chromium-based
+  browsers on Linux): copy `ca_local.crt` to
+  `/usr/local/share/ca-certificates/` and run
+  `sudo update-ca-certificates`.
+
+After a CA renewal, repeat this import once — leaf renewals never require
+it.
 
 ### Media cert (~every 12 days)
 
@@ -180,8 +223,9 @@ encoding, ready for the admin portal's `cert_hash` field.
 ansible-playbook -i hosts certs.yml      # from provision/
 ```
 
-Then update the stream server's `cert_hash` record — WebTransport clients
-pin `serverCertificateHashes` served from the backend's admin data, so a
+The media leaf re-issues on every run, so update the stream server's
+`cert_hash` record right after — WebTransport clients pin
+`serverCertificateHashes` served from the backend's admin data, so a
 stale hash rejects every client after rotation. In the stream server
 admin portal (`https://<backend-ip>/stream-server-admin/stream-servers`)
 set `cert_hash` to the new media cert hash:
@@ -192,31 +236,50 @@ cat provision/certs/media.sha256
 
 Update the record before restarting the service so the bad-creds window is
 just the restart latency, then `systemctl restart stream_server` as
-the `stream_server` user. No other service is touched — the service cert
-is unchanged by routine media rotations.
+the `stream_server` user. No other service is touched — service leaves
+are unchanged by routine media rotations.
 
-### Service cert (~yearly)
+### Service leaves (~yearly)
 
-The service cert's validity is pinned by `service_cert_not_after` — an
-absolute ASN.1 time in `provision/roles/certs/defaults/main.yml` — so
-routine `certs.yml` runs leave it alone. To renew, bump that date ~1 year
-out, then re-distribute:
+Each service leaf's validity is pinned by `service_cert_not_before` /
+`service_cert_not_after` — absolute ASN.1 times in
+`provision/roles/certs/defaults/main.yml` — so routine `certs.yml` runs
+leave them alone. To renew, bump `service_cert_not_after` ~1 year out,
+then re-issue and re-distribute:
 
 ```bash
 ansible-playbook -i hosts certs.yml      # from provision/
 ```
 
-Restart `backend` and `signaling_server` as their app users (each reads
-the cert/key at boot) and reload nginx on the frontend host
-(`ssh root@<host> systemctl reload nginx` — the `frontend` user has no
+The Elixir services need no restart: Erlang's `:ssl` PEM cache re-reads
+`SSL_CERT_PATH`/`SSL_KEY_PATH` when the files change, so `backend` and
+`signaling_server` serve the new leaf on the next handshake (verified —
+both switched mid-run without a restart). nginx, however, must be told:
+`ssh root@<host> systemctl reload nginx` — the `frontend` user has no
 polkit rule, and a cert change alone doesn't trigger the role's reload
-handler). No `cert_hash` update is needed. There is no automatic renewal —
-the cert expires silently if the date isn't bumped.
+handler. No `cert_hash` update is needed. There is no automatic renewal —
+the certs expire silently if the date isn't bumped.
 
-Migration note: the first `certs.yml` run after the media/service split
-regenerates both certs — expect one browser re-prompt on `:8443`/`:4001`
-and one `cert_hash` refresh. After that, only the media cert rotates on
-the 12-day schedule.
+### CA (~10 years)
+
+The root's validity is pinned by `ca_not_before` / `ca_not_after` in the
+same defaults file. To extend it, bump `ca_not_after` and re-run
+`certs.yml` — the new root re-distributes to every host's trust store
+automatically and existing leaves keep working (same CA key). To rotate
+the CA *key*, delete `/var/lib/ca_local/ca_local.key` and
+`ca_local.crt` on the CA host and re-run — a fresh root is bootstrapped
+and every leaf re-issues under it. Either way users must re-import
+`ca_local.crt` once, and the media `cert_hash` needs its usual refresh.
+
+Migration note: the first `certs.yml` run after introducing the CA
+bootstraps `ca_local`, re-issues every leaf under it, and installs the
+root into every host's trust store. Afterwards: reload nginx (it keeps
+serving the old cert until told — `ssh root@<host> systemctl reload
+nginx`; `backend`/`signaling_server` pick the new leaf up on their own),
+refresh `cert_hash` + restart `stream_server`, and have each user import
+`ca_local.crt` once — until they do, browsers hit
+`ERR_CERT_AUTHORITY_INVALID` instead of the old per-port exceptions, which
+can then be removed.
 
 ## Adding another app
 
@@ -226,7 +289,8 @@ the 12-day schedule.
    overrides: `app_extra_groups`, `app_home`, `app_directories`).
 3. If it terminates TLS, add the slot to `service_cert_hosts` in
    `roles/certs/defaults/main.yml` (or `media_cert_hosts` for a
-   WebTransport media endpoint) and to the `certs.yml` play hosts.
+   WebTransport media endpoint) and to the first `certs.yml` play's hosts —
+   it then gets its own key + CA-signed leaf.
 4. Write `roles/<slot>/` rendering `/etc/<slot>/<slot>.env` and
    `/etc/systemd/system/<slot>.service`.
 5. Add `<slot>.yml` and import it in `site.yml`.
@@ -235,4 +299,6 @@ the 12-day schedule.
 ## Multi-host
 
 Each slot group maps to its own `ansible_host`; nothing assumes a shared
-filesystem — certs are generated once on the control node and copied per host.
+filesystem — each host generates its own key/CSR, CSRs route through the
+control node to the `ca_local` host for signing, and signed leaves are
+pushed back per host.

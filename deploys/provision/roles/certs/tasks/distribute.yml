@@ -1,0 +1,59 @@
+---
+# Phase 3 — signed leaves land on their own hosts (keys were generated in
+# place in phase 1 and never travel); the CA cert enters every managed
+# host's system trust store so service-to-service TLS validates against
+# ca_local.
+
+- name: Ensure ssl-cert group exists
+  ansible.builtin.group:
+    name: ssl-cert
+    state: present
+
+- name: Ensure /etc/ssl/private grants ssl-cert group traversal
+  ansible.builtin.file:
+    path: /etc/ssl/private
+    state: directory
+    owner: root
+    group: ssl-cert
+    mode: "0710"
+
+- name: Distribute signed leaf certificates
+  ansible.builtin.copy:
+    src: "{{ certs_issued_dir }}/{{ inventory_hostname }}.{{ item }}.crt"
+    dest: "/etc/ssl/certs/{{ item }}.crt"
+    owner: root
+    group: ssl-cert
+    mode: "0644"
+  loop: "{{ cert_kinds }}"
+
+# Removal is keyed on the physical machine (ansible_host), not app_name: when
+# several slots share a host, the machine legitimately holds both pairs and a
+# slot-scoped absent task would delete a cert a co-located slot still serves.
+- name: Remove service cert material from machines that serve no service slot
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/ssl/private/server.key
+    - /etc/ssl/certs/server.crt
+    - /etc/ssl/server.csr
+  when: ansible_host not in service_cert_machines
+
+- name: Remove media cert material from machines that serve no media slot
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/ssl/private/media.key
+    - /etc/ssl/certs/media.crt
+    - /etc/ssl/media.csr
+  when: ansible_host not in media_cert_machines
+
+- name: Install the ca_local root cert in the system trust store
+  ansible.builtin.copy:
+    src: "{{ certs_issued_dir }}/{{ ca_cert_file }}"
+    dest: "/usr/local/share/ca-certificates/{{ ca_cert_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: update-ca-certificates

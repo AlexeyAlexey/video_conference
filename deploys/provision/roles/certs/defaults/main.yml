@@ -1,9 +1,29 @@
 ---
+# Control-node staging: only public material lives here — fetched CSRs in
+# csr/, signed leaves and the CA cert in issued/. Private keys never leave
+# their host.
 certs_local_dir: "{{ playbook_dir }}/certs"
-# Absolute ASN.1 time: an existing cert matching this date is kept, so routine
-# certs.yml runs don't silently rotate the service cert — renewal is a
-# deliberate bump of this value.
+certs_csr_dir: "{{ certs_local_dir }}/csr"
+certs_issued_dir: "{{ certs_local_dir }}/issued"
+
+# The CA lives on the single ca_local host, owned by the ca_local user.
+ca_local_dir: /var/lib/ca_local
+ca_key_file: ca_local.key
+ca_csr_file: ca_local.csr
+ca_cert_file: ca_local.crt
+
+# Absolute ASN.1 times: an existing cert matching both dates is kept, so
+# routine certs.yml runs don't rotate the CA or the service leaves — renewal
+# is a deliberate bump of the *_not_after value. *_not_before is pinned too:
+# a relative "+0s" would differ on every run and force re-issuance.
+ca_not_before: "20260101000000Z"
+ca_not_after: "20360101000000Z"
+service_cert_not_before: "20260101000000Z"
 service_cert_not_after: "20280101000000Z"
+# Media leaves re-issue on every run (WebTransport serverCertificateHashes
+# pinning needs <= 13 days).
+media_cert_not_after: "+12d"
+
 media_cert_hosts:
   - stream_server
 service_cert_hosts:
@@ -14,3 +34,7 @@ service_cert_hosts:
 # must not trigger the stale-material removal for a pair a co-located slot uses.
 media_cert_machines: "{{ media_cert_hosts | map('extract', groups) | flatten | map('extract', hostvars, 'ansible_host') | unique | list }}"
 service_cert_machines: "{{ service_cert_hosts | map('extract', groups) | flatten | map('extract', hostvars, 'ansible_host') | unique | list }}"
+
+# Cert kinds this host terminates — which key/CSR it generates in the
+# generate phase and which signed leaf it receives in distribute.
+cert_kinds: "{{ (['media'] if app_name in media_cert_hosts else []) + (['server'] if app_name in service_cert_hosts else []) }}"

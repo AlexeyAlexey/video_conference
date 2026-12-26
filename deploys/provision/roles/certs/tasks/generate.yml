@@ -1,0 +1,91 @@
+---
+# Phase 1 — each TLS-terminating host generates its own private key and CSR
+# in place. Keys are written straight into /etc/ssl/private/ and never leave
+# the host; only CSRs are fetched to the control node for signing.
+
+- name: Ensure the crypto backend exists for the openssl_* modules
+  ansible.builtin.apt:
+    name: python3-cryptography
+    state: present
+    update_cache: yes
+    lock_timeout: 300
+
+- name: Reset the local CSR staging directory
+  ansible.builtin.file:
+    path: "{{ certs_csr_dir }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Create local staging directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop:
+    - "{{ certs_csr_dir }}"
+    - "{{ certs_issued_dir }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+# Leftovers of the old self-signed layout — keys on the control node are
+# exactly what this change removes.
+- name: Remove legacy control-node cert material
+  ansible.builtin.file:
+    path: "{{ certs_local_dir }}/{{ item }}"
+    state: absent
+  loop:
+    - media.key
+    - media.csr
+    - media.crt
+    - server.key
+    - server.csr
+    - server.crt
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Ensure ssl-cert group exists
+  ansible.builtin.group:
+    name: ssl-cert
+    state: present
+
+# Some images ship /etc/ssl/private as 0700 root:root, which denies the group
+# traversal the ssl-cert ownership scheme below relies on — restore the Debian
+# default so app users in ssl-cert can read the keys.
+- name: Ensure /etc/ssl/private grants ssl-cert group traversal
+  ansible.builtin.file:
+    path: /etc/ssl/private
+    state: directory
+    owner: root
+    group: ssl-cert
+    mode: "0710"
+
+- name: Generate per-host EC private keys (reused across runs)
+  community.crypto.openssl_privatekey:
+    path: "/etc/ssl/private/{{ item }}.key"
+    type: ECC
+    curve: secp256r1
+    owner: root
+    group: ssl-cert
+    mode: "0640"
+  loop: "{{ cert_kinds }}"
+  no_log: true
+
+- name: Generate per-host CSRs (SAN covers only this host)
+  community.crypto.openssl_csr:
+    path: "/etc/ssl/{{ item }}.csr"
+    privatekey_path: "/etc/ssl/private/{{ item }}.key"
+    subject:
+      CN: localhost
+    subject_alt_name: "DNS:localhost,IP:127.0.0.1,IP:{{ host }}"
+  loop: "{{ cert_kinds }}"
+
+- name: Fetch CSRs to the control node
+  ansible.builtin.fetch:
+    src: "/etc/ssl/{{ item }}.csr"
+    dest: "{{ certs_csr_dir }}/{{ inventory_hostname }}.{{ item }}.csr"
+    flat: true
+  loop: "{{ cert_kinds }}"

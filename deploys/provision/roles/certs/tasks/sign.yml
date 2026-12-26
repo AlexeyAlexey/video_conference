@@ -1,0 +1,114 @@
+---
+# Phase 2 — runs on the single ca_local host: bootstrap the root CA once,
+# then sign the fetched CSRs as the ca_local user. The CA key is created
+# here and never leaves; CSRs and issued certs are public material.
+
+- name: Assert exactly one CA host exists
+  ansible.builtin.assert:
+    that:
+      - "groups['ca_local'] | length == 1"
+    fail_msg: "the ca_local inventory group must contain exactly one host"
+  run_once: true
+
+- name: Ensure the crypto backend exists for the openssl_* modules
+  ansible.builtin.apt:
+    name: python3-cryptography
+    state: present
+    update_cache: yes
+    lock_timeout: 300
+
+- name: Ensure CA working directories exist
+  ansible.builtin.file:
+    path: "{{ ca_local_dir }}/{{ item }}"
+    state: directory
+    owner: ca_local
+    group: ca_local
+    mode: "0750"
+  loop:
+    - csr
+    - issued
+
+- name: Generate the CA private key (stays on this host)
+  community.crypto.openssl_privatekey:
+    path: "{{ ca_local_dir }}/{{ ca_key_file }}"
+    type: ECC
+    curve: secp256r1
+    mode: "0600"
+  become_user: ca_local
+  no_log: true
+
+- name: Generate the CA CSR (CA:TRUE, keyCertSign)
+  community.crypto.openssl_csr:
+    path: "{{ ca_local_dir }}/{{ ca_csr_file }}"
+    privatekey_path: "{{ ca_local_dir }}/{{ ca_key_file }}"
+    subject:
+      CN: ca_local
+    basic_constraints:
+      - "CA:TRUE"
+    basic_constraints_critical: true
+    key_usage:
+      - keyCertSign
+      - cRLSign
+    key_usage_critical: true
+  become_user: ca_local
+
+- name: Create the self-signed CA root certificate
+  community.crypto.x509_certificate:
+    path: "{{ ca_local_dir }}/{{ ca_cert_file }}"
+    csr_path: "{{ ca_local_dir }}/{{ ca_csr_file }}"
+    privatekey_path: "{{ ca_local_dir }}/{{ ca_key_file }}"
+    provider: selfsigned
+    selfsigned_not_before: "{{ ca_not_before }}"
+    selfsigned_not_after: "{{ ca_not_after }}"
+    ignore_timestamps: false
+    mode: "0644"
+  become_user: ca_local
+
+- name: Copy fetched CSRs onto the CA host
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ ca_local_dir }}/csr/{{ item | basename }}"
+    owner: ca_local
+    group: ca_local
+    mode: "0644"
+  loop: "{{ lookup('ansible.builtin.fileglob', certs_csr_dir + '/*.csr', wantlist=true) }}"
+
+# <host>.media.csr is a WebTransport leaf — re-issued every run (force) with
+# a relative +12d not_after; <host>.server.csr is a service leaf pinned by
+# service_cert_not_before/_after and kept until the date is bumped.
+- name: Sign each CSR with the local CA
+  community.crypto.x509_certificate:
+    path: "{{ ca_local_dir }}/issued/{{ item | basename | regex_replace('\\.csr$', '.crt') }}"
+    csr_path: "{{ ca_local_dir }}/csr/{{ item | basename }}"
+    provider: ownca
+    ownca_path: "{{ ca_local_dir }}/{{ ca_cert_file }}"
+    ownca_privatekey_path: "{{ ca_local_dir }}/{{ ca_key_file }}"
+    ownca_not_before: "{{ ((item | basename) is search('\\.media\\.csr$')) | ternary(omit, service_cert_not_before) }}"
+    ownca_not_after: "{{ ((item | basename) is search('\\.media\\.csr$')) | ternary(media_cert_not_after, service_cert_not_after) }}"
+    ignore_timestamps: false
+    force: "{{ (item | basename) is search('\\.media\\.csr$') }}"
+    mode: "0644"
+  become_user: ca_local
+  loop: "{{ lookup('ansible.builtin.fileglob', certs_csr_dir + '/*.csr', wantlist=true) }}"
+
+- name: Fetch the CA cert to the control node
+  ansible.builtin.fetch:
+    src: "{{ ca_local_dir }}/{{ ca_cert_file }}"
+    dest: "{{ certs_issued_dir }}/{{ ca_cert_file }}"
+    flat: true
+
+- name: Fetch signed leaves to the control node
+  ansible.builtin.fetch:
+    src: "{{ ca_local_dir }}/issued/{{ item | basename | regex_replace('\\.csr$', '.crt') }}"
+    dest: "{{ certs_issued_dir }}/{{ item | basename | regex_replace('\\.csr$', '.crt') }}"
+    flat: true
+  loop: "{{ lookup('ansible.builtin.fileglob', certs_csr_dir + '/*.csr', wantlist=true) }}"
+
+- name: Write media cert SHA-256 (DER hex) to media.sha256
+  ansible.builtin.shell: openssl x509 -in {{ certs_issued_dir }}/{{ media_cert_file }} -outform DER | sha256sum | cut -d' ' -f1 > {{ certs_local_dir }}/media.sha256
+  delegate_to: localhost
+  become: false
+  run_once: true
+  vars:
+    media_cert_file: "{{ groups[media_cert_hosts[0]][0] }}.media.crt"
+  when: media_cert_hosts | length > 0 and groups[media_cert_hosts[0]] | length > 0
