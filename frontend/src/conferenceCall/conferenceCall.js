@@ -140,7 +140,8 @@ export class ConferenceCall {
 				new ConferenceStreamParser(1024 * 1024, 256 * 1024),
 				{
 					initUnidirectionalStreamWriter: false,
-					initUnidirectionalStreamReader: false
+					initUnidirectionalStreamReader: false,
+					onConnected: () => this.userStreamCamera?.requestKeyFrame()
 				});
 		} else {
 			console.error("Video Stream cannot be initialized. streamServerVideoUri is not setup")

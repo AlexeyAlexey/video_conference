@@ -58,4 +58,10 @@ export class CircularQueue {
     }
     return this.items[this.front];
   }
+
+  clear() {
+    this.items.fill(null);
+    this.front = -1;
+    this.rear = -1;
+  }
 }

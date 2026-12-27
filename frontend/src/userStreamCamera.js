@@ -426,6 +426,12 @@ export class UserStreamCamera {
     this.videoStream = videoStream;
   }
 
+  requestKeyFrame() {
+    if (this.videoProcessor) {
+      this.videoProcessor.frameCount = 0;
+    }
+  }
+
   setAudioStream(audioStream) {
     this.audioStream = audioStream;
   }

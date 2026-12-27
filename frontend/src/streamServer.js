@@ -14,16 +14,27 @@ export class StreamServer {
     this.opts = opts;
 
     this.maxWriterQueue = opts.maxWriterQueue || 15
+    this.writeStallTimeoutMs = opts.writeStallTimeoutMs || 3000
+    this.connectTimeoutMs = opts.connectTimeoutMs || 8000
+    this.reconnectBaseDelayMs = opts.reconnectBaseDelayMs || 1000
+    this.reconnectMaxDelayMs = opts.reconnectMaxDelayMs || 30000
+    this.maxReconnectAttempts = opts.maxReconnectAttempts || 10
 
     this.connected = false;
     this.reconnecting = false;
+    this.reconnectPromise = null;
     this.disconnected = false;
+    this.pumping = false;
+    this.reconnectAttempts = 0;
+    this.reconnectDelay = 0;
+    this.sessionGeneration = 0;
     this.recentReconnectionTimeAttempt = null;
 
     this.streamWriter = Promise.withResolvers();
     this.streamReader = Promise.withResolvers();
     this.unidirectionalStreamWriter = Promise.withResolvers();
     this.unidirectionalStreamReader = Promise.withResolvers();
+    this.sessionAbort = Promise.withResolvers();
 
     this.writerQueue = new CircularQueue(this.maxWriterQueue);
 
@@ -31,14 +42,43 @@ export class StreamServer {
   }
 
   isConnected() {
-    this.connected
+    return this.connected;
+  }
+
+  // Rejects every pending stream promise with a sentinel error so waiters
+  // parked on a replaced session wake up, then installs fresh promises.
+  #resetStreamPromises() {
+    const error = new Error('stream session replaced');
+    error.sessionReplaced = true;
+
+    const resolversList = [
+      this.streamWriter,
+      this.streamReader,
+      this.unidirectionalStreamWriter,
+      this.unidirectionalStreamReader,
+      this.sessionAbort,
+    ];
+
+    for (const resolvers of resolversList) {
+      resolvers.reject(error);
+      resolvers.promise.catch(() => {});
+    }
+
+    this.streamWriter = Promise.withResolvers();
+    this.streamReader = Promise.withResolvers();
+    this.unidirectionalStreamWriter = Promise.withResolvers();
+    this.unidirectionalStreamReader = Promise.withResolvers();
+    this.sessionAbort = Promise.withResolvers();
   }
 
   _cleanup() {
+    this.sessionGeneration += 1;
     if (this.streamServer) {
       this.streamServer.close();
       this.streamServer = null;
     }
+    this.writerQueue.clear();
+    this.#resetStreamPromises();
     if (this.streamParser) {
       this.streamParser.reset();
     }
@@ -47,10 +87,8 @@ export class StreamServer {
   async connect() {
     if (this.connected) return;
 
-    this.streamWriter = Promise.withResolvers();
-    this.streamReader = Promise.withResolvers();
-    this.unidirectionalStreamWriter = Promise.withResolvers();
-    this.unidirectionalStreamReader = Promise.withResolvers();
+    this.disconnected = false;
+    this.#resetStreamPromises();
 
     try {
       if (this.streamServerCertHash) {
@@ -68,9 +106,18 @@ export class StreamServer {
         this.streamServer = new WebTransport(this.uri);
       }
 
-      await this.streamServer.ready;
+      const session = this.streamServer;
+      session.closed
+        .then(() => this.#handleSessionClosed(session))
+        .catch((error) => this.#handleSessionClosed(session, error));
 
-      const streamServerStream = await this.streamServer.createBidirectionalStream();
+      await this.#withTimeout(this.streamServer.ready, this.connectTimeoutMs, 'session.ready timed out');
+
+      const streamServerStream = await this.#withTimeout(
+        this.streamServer.createBidirectionalStream(),
+        this.connectTimeoutMs,
+        'createBidirectionalStream timed out'
+      );
 
 
       const writer = streamServerStream.writable.getWriter();
@@ -100,20 +147,39 @@ export class StreamServer {
       console.info(`connected to ${this.uri}`);
 
       this.connected = true;
-      this.reconnecting = false;
+      this.reconnectAttempts = 0;
+
+      try {
+        this.opts.onConnected?.();
+      } catch (e) {
+        console.error(`onConnected callback error: ${e}`);
+      }
 
       this.#pumpWriter();
 
 
     } catch (error) {
       this.connected = false;
-      this.reconnecting = false;
 
-      this.streamWriter.reject(error);
-      this.streamReader.reject(error);
-      this.unidirectionalStreamWriter.reject(error);
-      this.unidirectionalStreamReader.reject(error);
+      const resolversList = [
+        this.streamWriter,
+        this.streamReader,
+        this.unidirectionalStreamWriter,
+        this.unidirectionalStreamReader,
+      ];
+
+      for (const resolvers of resolversList) {
+        resolvers.reject(error);
+        resolvers.promise.catch(() => {});
+      }
     }
+  }
+
+  #handleSessionClosed(session, error) {
+    if (session !== this.streamServer) return;
+    if (this.disconnected || this.reconnecting) return;
+
+    this.#reconnect(`Stream session closed unexpectedly${error ? `. Error: ${error}` : ''}`);
   }
 
   #hexToBytes(hexString) {
@@ -155,34 +221,62 @@ export class StreamServer {
 
   }
 
-  async #pumpWriter() {
-    if (this.disconnected || this.reconnecting) return;
+  // Rejects if `promise` does not settle within `ms`.
+  #withTimeout(promise, ms, label) {
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`${label} after ${ms}ms`)),
+        ms
+      );
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+  }
 
-    while (!this.writerQueue.isEmpty()) {
-      try {
+  // Rejects if `promise` does not settle within writeStallTimeoutMs.
+  #withWriteStallTimeout(promise, label) {
+    return this.#withTimeout(promise, this.writeStallTimeoutMs, `${label} stalled`);
+  }
+
+  async #pumpWriter() {
+    if (this.pumping) return;
+    this.pumping = true;
+
+    try {
+      while (!this.writerQueue.isEmpty()) {
+        if (this.disconnected || this.reconnecting) break;
+
+        const generation = this.sessionGeneration;
         const data = this.writerQueue.dequeue();
 
-        const writer = await this.streamWriter.promise;
+        try {
+          const writer = await this.streamWriter.promise;
+          if (generation !== this.sessionGeneration) continue;
 
-        await writer.write(data);
-
-      } catch (error) {
-
-        if (error instanceof WebTransportError && error.message === 'Received STOP_SENDING.') {
-          this.disconnected = true
-          console.info(error);
-        } else {
+          await this.#withWriteStallTimeout(
+            Promise.race([writer.ready, this.sessionAbort.promise]),
+            'writer.ready'
+          );
+          await this.#withWriteStallTimeout(
+            Promise.race([writer.write(data), this.sessionAbort.promise]),
+            'writer.write'
+          );
+        } catch (error) {
+          if (error?.sessionReplaced || generation !== this.sessionGeneration) break;
 
           if (this.reconnecting === false && this.disconnected === false) {
             await this.#reconnect(`Cannot write. Reconnecting... Error: ${error}`);
           }
+          break;
         }
-
-        break;
       }
+    } finally {
+      this.pumping = false;
     }
 
-    if (!this.writerQueue.isEmpty()) this.#pumpWriter();
+    if (!this.writerQueue.isEmpty() && !this.disconnected && !this.reconnecting) {
+      this.#pumpWriter();
+    }
   }
 
   write(data) {
@@ -200,62 +294,60 @@ export class StreamServer {
 
       await writer.write(data);
     } catch (error) {
+      if (error?.sessionReplaced) return;
 
-      if (error instanceof WebTransportError && error.message === 'Received STOP_SENDING.') {
-        this.disconnected = true
-        console.info(error);
-      } else {
-
-        if (this.reconnecting === false && this.disconnected === false) {
-          await this.#reconnect(`Cannot write to unidirectionalWrite. Reconnecting... Error: ${error}`);
-        }
+      if (this.reconnecting === false && this.disconnected === false) {
+        await this.#reconnect(`Cannot write to unidirectionalWrite. Reconnecting... Error: ${error}`);
       }
     }
   }
 
 
   async reader(callback) {
-    while (true) {
+    while (!this.disconnected) {
+      const generation = this.sessionGeneration;
       try {
-        if (this.disconnected) break;
-
         const reader = await this.streamReader.promise;
+        if (generation !== this.sessionGeneration) continue;
 
-        const { value, done } = await reader.read();
+        const { value, done } = await Promise.race([reader.read(), this.sessionAbort.promise]);
 
-        if (done) break;
+        if (this.disconnected) break;
+        if (generation !== this.sessionGeneration) continue;
+
+        if (done) {
+          await this.#reconnect('Inbound stream ended unexpectedly. Reconnecting...');
+          continue;
+        }
 
         callback(value);
       } catch (error) {
-        if (this.reconnecting === false && this.disconnected === false) {
-          await this.#reconnect(`Cannot read. Reconnecting... Error: ${error}`);
-        }
-        // After a reconnect attempt, the loop should break. The application logic is responsible for restarting it.
-        // break;
+        if (this.disconnected) break;
+        if (error?.sessionReplaced || generation !== this.sessionGeneration) continue;
+        await this.#reconnect(`Cannot read. Reconnecting... Error: ${error}`);
       }
     }
 
   }
 
   async unidirectionalReader(callback) {
-    while (true) {
+    while (!this.disconnected) {
+      const generation = this.sessionGeneration;
       try {
-        if (this.disconnected) break;
-
-
         const reader = await this.unidirectionalStreamReader.promise;
+        if (generation !== this.sessionGeneration) continue;
 
         const { value: stream, done } = await reader.read();
 
+        if (this.disconnected) break;
+        if (generation !== this.sessionGeneration) continue;
         if (done) break;
 
         this.#handleIncomingUnidirectionalStream(stream, callback)
       } catch (error) {
-        if (this.reconnecting === false && this.disconnected === false) {
-          await this.#reconnect(`Cannot read from unidirectionalReader. Reconnecting... Error: ${error}`);
-        }
-        // After a reconnect attempt, the loop should break. The application logic is responsible for restarting it.
-        // break;
+        if (this.disconnected) break;
+        if (error?.sessionReplaced || generation !== this.sessionGeneration) continue;
+        await this.#reconnect(`Cannot read from unidirectionalReader. Reconnecting... Error: ${error}`);
       }
     }
 
@@ -295,37 +387,62 @@ export class StreamServer {
     }
   }
 
-  async #reconnect(reason) {
-    if (this.reconnecting) { return; }
+  // Returns the in-flight reconnect promise so callers can await recovery.
+  #reconnect(reason) {
+    if (this.disconnected) return Promise.resolve();
+    if (this.reconnecting) return this.reconnectPromise;
+
     this.reconnecting = true;
     this.connected = false;
 
     console.error(`Reconnecting reason: ${reason}`);
     this.recentReconnectionTimeAttempt = Date.now();
 
-    this._cleanup();
+    this.reconnectPromise = (async () => {
+      try {
+        while (this.reconnectAttempts < this.maxReconnectAttempts) {
+          this.reconnectAttempts += 1;
+          this._cleanup();
 
-    // Optional: Add a delay before reconnecting
-    await new Promise(resolve => setTimeout(resolve, 2000));
+          const backoff = Math.min(
+            this.reconnectBaseDelayMs * 2 ** (this.reconnectAttempts - 1),
+            this.reconnectMaxDelayMs
+          );
+          this.reconnectDelay = backoff + backoff * Math.random() * 0.25;
+          console.error(`Reconnect attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts} in ${this.reconnectDelay}ms`);
 
-    try {
-      await this.connect();
-    } catch (error) {
-      // The error is already handled by the promise rejection in connect()
-    } finally {
-      this.reconnecting = false;
-    }
+          await new Promise(resolve => setTimeout(resolve, this.reconnectDelay));
+          if (this.disconnected) return;
+
+          await this.connect();
+          if (this.connected) return;
+        }
+
+        if (!this.disconnected) {
+          this.disconnected = true;
+          console.error(`Giving up reconnecting after ${this.reconnectAttempts} attempts`);
+        }
+      } finally {
+        this.reconnecting = false;
+      }
+    })();
+
+    return this.reconnectPromise;
   }
 
   async disconnect(reason = "disconnected", code = 0) {
     this.disconnected = true;
+    this.connected = false;
 
-    await this.streamServer.close({
-      closeCode: code,
-      reason: reason
-    });
+    this.writerQueue.clear();
+    this.#resetStreamPromises();
 
-
+    if (this.streamServer) {
+      await this.streamServer.close({
+        closeCode: code,
+        reason: reason
+      });
+    }
   }
 
 
