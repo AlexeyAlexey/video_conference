@@ -27,14 +27,9 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 
-# Install Rust and Cargo via rustup
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-
-# Add Cargo to the PATH environment variable
-ENV PATH="/root/.cargo/bin:${PATH}"
-
-# Verify installation
-RUN rustc --version && cargo --version
+# rebar3 is needed to compile the Erlang deps (webtransport, quic, h2);
+# install it explicitly in case the base image lacks it
+RUN mix local.rebar --force
 
 
 # prepare build dir

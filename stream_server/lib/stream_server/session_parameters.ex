@@ -1,13 +1,17 @@
 defmodule StreamServer.SessionParameters do
-  alias Wtransport.Session
-
-  def parse(%Session{path: "/"}) do
+  def parse(%{path: "/"}) do
     {:ok, %{path: "/", params: %{}}}
   end
 
-  def parse(%Session{path: path}) do
+  def parse(%{path: path}) do
+    parse(path)
+  end
+
+  def parse("/"), do: {:ok, %{path: "/", params: %{}}}
+
+  def parse(path) when is_binary(path) do
     uri = URI.parse(path)
-    params = URI.decode_query(uri.query)
+    params = URI.decode_query(uri.query || "")
 
     {:ok, %{path: path, params: params}}
   end

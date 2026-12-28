@@ -1,7 +1,8 @@
 # StreamServer
 
 An Elixir HTTP/3 (WebTransport) media relay server built on
-[`wtransport`](https://github.com/bugnano/wtransport-elixir.git).
+[`webtransport`](https://github.com/benoitc/erlang-webtransport) —
+a pure-Erlang WebTransport server on top of `quic` and `h2`.
 Authenticated clients join a room and exchange audio/video stream data
 with the other participants in real time.
 
@@ -16,7 +17,7 @@ Used by:
 1. A client opens a WebTransport session to `https://<host>:<port>/?auth_token=<jwt>`.
 2. The JWT is verified against a trusted host's public key (RS256). Its claims
    (`room_id`, `participant_id`) identify which room the client joins.
-3. Each bidirectional stream subscribes to a PubSub topic named after the room.
+3. The session subscribes to a PubSub topic named after the room.
    Incoming packets are stamped with the sender's `participant_id` and fanned
    out to every other participant in the room.
 4. Datagrams are echoed back to the sender.
@@ -24,7 +25,8 @@ Used by:
 ## Requirements
 
 - **Elixir ~> 1.19** and **Erlang/OTP 28** (see `.tool-versions`)
-- **Rust toolchain** (`cargo`) — required to compile the `wtransport` NIF
+- **rebar3** — compiles the Erlang deps (`webtransport`, `quic`, `h2`);
+  bootstrapped by `mix local.rebar` when missing
 - **dotenv-cli** — used to load environment variables in dev/test
 - UDP access to the server port (QUIC)
 
@@ -128,25 +130,30 @@ const StreamServer = new WebTransport(`https://localhost:4433/authToken`);
 ## Authentication
 
 The client passes a JWT in the query string: `?auth_token=<jwt>`.
-The token must be signed with the private key of a trusted host
-(see `StreamServer.Auth.TrustedHost`); the server looks up the matching
-public key to verify it.
+The token's `kid` header selects the public key: the server resolves it
+from `StreamServer.Auth.PublicKeyCache` or fetches it from the admin
+portal, then verifies the signature with the algorithm the portal
+declares for the key (`RS256`, `ES256`, `EdDSA`, ...).
 
 Required claims:
 
 ```json
 {
-  "host": "local",
-  "room_id": "room-1",
+  "room_id": "conference/audio/42",
+  "application_id": "app-1",
   "participant_id": 42,
+  "stream_type": "audio",
   "custom_params": {}
 }
 ```
 
-- `host` — selects which trusted host's public key verifies the token
-- `room_id` — the PubSub topic / room to join
+- `room_id` — the PubSub topic / room to join (namespaced as
+  `application_id/room_id` on the server)
+- `application_id` — prefixes the `room_id`, isolating PubSub topics per
+  application
 - `participant_id` — integer stamped into every packet the client sends
-- `custom_params` — optional map, passed through to the stream handler
+- `stream_type` — `"audio"`, `"video"`, or `"event"`
+- `custom_params` — optional map, passed through to the session handler
 
 ## Media packet format
 

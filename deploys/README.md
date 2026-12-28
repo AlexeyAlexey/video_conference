@@ -200,7 +200,21 @@ The public root cert to import:
 cat provision/certs/issued/ca_local.crt
 ```
 
-Per-browser steps:
+The frontend also serves it at `https://<host>:8443/ca_local.crt`
+(`application/x-x509-ca-cert`) so a user can fetch it straight onto the
+device — on an untrusted device the browser shows the cert warning once;
+proceed (Advanced → Proceed), download, and install.
+
+Per-device steps:
+
+- **Android (Chrome/Opera)**: open `https://<host>:8443/ca_local.crt` and
+  proceed once past the warning to download it — modern Android refuses
+  browser-side CA installs ("must be installed in Settings"), so finish
+  via Settings → Security → Encryption & credentials → Install a
+  certificate → CA certificate → Install anyway → pick `ca_local.crt`
+  from Downloads. Chrome and Opera trust user-installed CAs; the import
+  covers `:8443` and the signaling `wss://<host>:4001`. Firefox mobile
+  has no CA import — use Chrome/Opera or desktop Firefox's own store.
 
 - **Chrome/Edge**: Settings → Privacy & security → Security → Manage
   certificates → Authorities → Import, check "Trust this certificate for

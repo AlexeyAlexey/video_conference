@@ -25,7 +25,7 @@ defmodule StreamServer.MixProject do
   # Run "mix help deps" to learn about dependencies.
   defp deps do
     [
-      {:wtransport, git: "https://github.com/bugnano/wtransport-elixir.git"},
+      {:webtransport, "~> 0.5"},
       {:pubsub, "~> 1.1"},
       # A JSON Web Token (JWT) Library.
       {:joken, "~> 2.6"},

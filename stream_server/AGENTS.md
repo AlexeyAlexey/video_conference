@@ -2,11 +2,11 @@
 
 ## Project Overview
 
-This is an **Elixir HTTP3/WebTransport server** using the [`wtransport`](https://github.com/bugnano/wtransport-elixir.git) library for real-time communication (video conferencing, phone calls).
+This is an **Elixir HTTP3/WebTransport server** using the [`webtransport`](https://github.com/benoitc/erlang-webtransport) library (pure Erlang, on top of `quic` + `h2`) for real-time communication (video conferencing, phone calls).
 
 ### Key Technologies
 - **Elixir 1.19+** with OTP supervision trees
-- **Wtransport** - Elixir wrapper for WebTransport protocol
+- **webtransport** - Erlang WebTransport-over-HTTP/3 server (`:webtransport_handler` behaviour)
 - **PubSub** - For message broadcasting between participants
 - **JWT authentication** with RS256 signatures
 
@@ -40,7 +40,7 @@ dotenv -e .env iex -S mix  # or run manually with required env vars
 ```
 StreamServer.Application (OTP Application)
 ├── Registry (AudioPhoneCallManager, VideoPhoneCallManager) - Unique name registration
-├── Wtransport.Supervisor - Manages HTTP3 server
+├── StreamServer.WebtransportListener - Wraps :webtransport.start_listener/2 (HTTP3 server)
 ├── PubSub - Message bus for participants
 └── DynamicSupervisors
     ├── StreamServer.AudioPhoneCallManagerSupervisor
@@ -51,9 +51,9 @@ StreamServer.Application (OTP Application)
 
 | Module | Purpose |
 |--------|---------|
-| `StreamServer.ConnectionHandler` | Handles new HTTP3 connections, JWT authentication |
+| `StreamServer.WebtransportHandler` | `:webtransport_handler` callbacks: `init/3` (JWT auth), stream data, room broadcast, datagrams |
+| `StreamServer.WebtransportListener` | GenServer wrapping `:webtransport.start_listener/2` + monitor |
 | `StreamServer.AuthUserConnection` | JWT auth pipeline: `kid` → portal key fetch/cache → verify → namespaced room |
-| `StreamServer.StreamHandler` | Manages bidirectional/unidirectional streams |
 | `StreamServer.PhoneCallManager` | Orchestrates audio/video phone calls |
 | `StreamServer.AudioPhoneCallManager` / `VideoPhoneCallManager` | GenServers for individual call sessions |
 
@@ -67,7 +67,7 @@ StreamServer.Application (OTP Application)
 4. The public key is resolved from `StreamServer.Auth.PublicKeyCache` (ETS, 60s TTL) or fetched from the admin portal via `StreamServer.Auth.StreamAdminKey.fetch/1`:
    `GET {STREAM_ADMIN_URL}/stream-server-admin/api/public/stream-server/public-key?id=...` — a public endpoint, no credential header is sent
 5. `AuthToken.verify_token/3` verifies the signature using the algorithm the portal declares for the key (`RS256`, `ES256`, `EdDSA`, ...), not a hardcoded one
-6. `ConnectionHandler.handle_session/1` namespaces the session `room_id`: `application_id/room_id` — the verified `application_id` claim prefixes the claim's `room_id`, isolating PubSub topics per application; `application_id` is also kept as a session attribute
+6. `WebtransportHandler.init/3` namespaces the session `room_id`: `application_id/room_id` — the verified `application_id` claim prefixes the claim's `room_id`, isolating PubSub topics per application; `application_id` is also kept as a session attribute
 
 ### JWT Claims Format
 
@@ -170,7 +170,7 @@ const StreamServer = new WebTransport(`https://localhost:4433/authToken`);
 ### Adding a New Phone Call Feature
 1. Update `PhoneCallManager` or create new GenServer under `phone_call_manager/`
 2. Register in appropriate DynamicSupervisor
-3. Add PubSub topic subscription in `StreamHandler.handle_stream/3`
+3. Room messages arrive in `WebtransportHandler.handle_info({:room_stream, ...})` — the session subscribes once in `init/3`
 
 ### Modifying Authentication
 1. Update `AuthToken.verify_token/3` for JWT claims structure
@@ -181,6 +181,6 @@ const StreamServer = new WebTransport(`https://localhost:4433/authToken`);
 
 ## Debugging Tips
 
-- Enable network logging: `log_network_data: true` in config
+- List bound listeners: `:webtransport.listeners()` / `:webtransport.listener_info(StreamServer.WebtransportListener)`
 - Check registry entries: `Registry.lookup(AudioPhoneCallManager, call_id)`
 - View supervisor tree: `Supervisor.which_children(StreamServer.AudioPhoneCallManagerSupervisor)`
