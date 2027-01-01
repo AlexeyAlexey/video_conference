@@ -1,2 +1,7 @@
 ---
 admin_ssh_pubkey_path: "{{ lookup('ansible.builtin.env', 'ADMIN_SSH_PUBKEY_PATH', default='~/Documents/certs/lightnode.pub') }}"
+ansible_user: root
+# Shared root SSH key for Ansible connections. Override per slot group or
+# per host in the inventory ([<slot>:vars] / host vars) — a machine serving
+# several slots necessarily uses its single root key for all of them.
+ansible_ssh_private_key_file: ~/.ssh/lightnode

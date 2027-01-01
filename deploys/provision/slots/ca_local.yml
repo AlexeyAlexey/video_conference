@@ -5,5 +5,5 @@ app_name: ca_local
 app_home: /var/lib/ca_local
 app_directories:
   - { path: /var/lib/ca_local,        owner: ca_local, group: ca_local, mode: '0750' }
-  - { path: /var/lib/ca_local/csr,    owner: ca_local, group: ca_local, mode: '0750' }
+  - { path: /var/lib/ca_local/leaves, owner: ca_local, group: ca_local, mode: '0750' }
   - { path: /var/lib/ca_local/issued, owner: ca_local, group: ca_local, mode: '0750' }

@@ -1,5 +1,9 @@
 - hosts: frontend
   become: true
 
+  vars_files:
+    - slots/frontend.yml
+
   roles:
+    - users
     - frontend

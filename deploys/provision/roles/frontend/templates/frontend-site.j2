@@ -6,16 +6,16 @@ map $http_upgrade $connection_upgrade {
 
 # video_conference backend, resolved from the backend inventory host.
 upstream video_conference_backend {
-    server {{ hostvars[groups['backend'][0]]['host'] }}:{{ hostvars[groups['backend'][0]]['host_port'] }};
+    server {{ hostvars[groups['backend'][0]]['host'] }}:{{ backend_port }};
 }
 
 server {
     listen {{ frontend_listen_port }} ssl;
     listen [::]:{{ frontend_listen_port }} ssl;
 
-    # Shared self-signed media cert (pushed by the certs role)
-    ssl_certificate /etc/ssl/certs/server.crt;
-    ssl_certificate_key /etc/ssl/private/server.key;
+    # Shared slot leaf cert (pushed by the certs role)
+    ssl_certificate /etc/ssl/certs/frontend.crt;
+    ssl_certificate_key /etc/ssl/private/frontend.key;
     ssl_protocols TLSv1.2 TLSv1.3;
 
     root /var/www/frontend/current/app;

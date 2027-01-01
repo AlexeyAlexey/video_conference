@@ -8,3 +8,6 @@ app_directories:
   - { path: /var/www/frontend/releases, owner: frontend, group: www-data, mode: '0750' }
 frontend_listen_port: 8443
 backend_scheme: https
+# Backend upstream port — a copy of the backend slot's host_port (slot vars
+# are play-scoped, so the frontend play cannot read the backend slot file).
+backend_port: 443

@@ -1,0 +1,37 @@
+# Inventory — one host entry per machine; groups map app slots to hosts.
+# A machine serving several slots appears under the SAME name in each of
+# its groups (never one name per slot). host names must not equal group
+# names.
+#
+# Per-host vars:
+#   ansible_host — SSH target (IP/DNS)
+#   host         — public name used in templates and cert SANs
+# Ports are slot config (slots/<slot>*), not host vars.
+#
+# ansible_user and the shared root SSH key default live in
+# group_vars/all/vars. Override the key per slot or per host:
+#
+#   [stream_server:vars]
+#   ansible_ssh_private_key_file=~/.ssh/stream_root
+#
+#   [backend]
+#   be1 ansible_host=10.0.0.1 host=be.example.com ansible_ssh_private_key_file=~/.ssh/be1_root
+#
+# A machine in several groups necessarily uses its single root key for all
+# of them. Adding a host to a slot group re-issues that slot's leaf with
+# the expanded SAN on the next certs.yml run.
+
+[backend]
+vc1 ansible_host=xxx.xx.xx.xx host=xxx.xx.xx.xx
+
+[stream_server]
+vc1 ansible_host=xxx.xx.xx.xx host=xxx.xx.xx.xx
+
+[signaling_server]
+vc1 ansible_host=xxx.xx.xx.xx host=xxx.xx.xx.xx
+
+[frontend]
+vc1 ansible_host=xxx.xx.xx.xx host=xxx.xx.xx.xx
+
+[ca_local]
+vc1 ansible_host=xxx.xx.xx.xx

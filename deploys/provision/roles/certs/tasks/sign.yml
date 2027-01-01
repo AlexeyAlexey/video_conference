@@ -1,7 +1,10 @@
 ---
-# Phase 2 — runs on the single ca_local host: bootstrap the root CA once,
-# then sign the fetched CSRs as the ca_local user. The CA key is created
-# here and never leaves; CSRs and issued certs are public material.
+# Sign phase — runs on the single ca_local host: bootstrap the root CA once,
+# generate each TLS slot's shared leaf key+CSR under ca_local custody, sign
+# them, and fetch the issued key+cert pairs to the control node's staging
+# dir for distribute. Leaf private keys persist only here (0600 ca_local)
+# and on hosts serving the slot — transiting the control node is the
+# deliberate trade-off of shared leaves.
 
 - name: Assert exactly one CA host exists
   ansible.builtin.assert:
@@ -17,6 +20,27 @@
     update_cache: yes
     lock_timeout: 300
 
+# The staging dir is recreated each run so retired slots and the old
+# per-host layout (<host>.<kind>.csr/crt, csr/) leave no stale material.
+- name: Reset the local certs staging directory
+  ansible.builtin.file:
+    path: "{{ certs_local_dir }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+  run_once: true
+
+- name: Create local staging directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop:
+    - "{{ certs_issued_dir }}"
+  delegate_to: localhost
+  become: false
+  run_once: true
+
 - name: Ensure CA working directories exist
   ansible.builtin.file:
     path: "{{ ca_local_dir }}/{{ item }}"
@@ -25,8 +49,24 @@
     group: ca_local
     mode: "0750"
   loop:
-    - csr
     - issued
+    - leaves
+
+# Leftover of the per-host flow — fetched CSRs used to land here; leaf CSRs
+# now live under leaves/<slot>/ next to their keys.
+- name: Remove the legacy CSR drop directory
+  ansible.builtin.file:
+    path: "{{ ca_local_dir }}/csr"
+    state: absent
+
+- name: Ensure per-slot leaf directories exist
+  ansible.builtin.file:
+    path: "{{ ca_local_dir }}/leaves/{{ item }}"
+    state: directory
+    owner: ca_local
+    group: ca_local
+    mode: "0750"
+  loop: "{{ present_tls_leaves }}"
 
 - name: Generate the CA private key (stays on this host)
   community.crypto.openssl_privatekey:
@@ -64,32 +104,57 @@
     mode: "0644"
   become_user: ca_local
 
-- name: Copy fetched CSRs onto the CA host
-  ansible.builtin.copy:
-    src: "{{ item }}"
-    dest: "{{ ca_local_dir }}/csr/{{ item | basename }}"
-    owner: ca_local
-    group: ca_local
-    mode: "0644"
-  loop: "{{ lookup('ansible.builtin.fileglob', certs_csr_dir + '/*.csr', wantlist=true) }}"
+# Per-slot leaf generation — one key+CSR per TLS slot under ca_local
+# custody. Keys are reused across runs; SAN covers localhost, 127.0.0.1,
+# and every `host` value in the slot's group, so adding a host re-issues
+# the leaf on the next run.
+- name: Generate per-slot leaf private keys (reused across runs)
+  community.crypto.openssl_privatekey:
+    path: "{{ ca_local_dir }}/leaves/{{ item }}/{{ item }}.key"
+    type: ECC
+    curve: secp256r1
+    mode: "0600"
+  become_user: ca_local
+  loop: "{{ present_tls_leaves }}"
+  no_log: true
 
-# <host>.media.csr is a WebTransport leaf — re-issued every run (force) with
-# a relative +12d not_after; <host>.server.csr is a service leaf pinned by
-# service_cert_not_before/_after and kept until the date is bumped.
-- name: Sign each CSR with the local CA
+- name: Generate per-slot CSRs (SAN covers every host in the slot's group)
+  community.crypto.openssl_csr:
+    path: "{{ ca_local_dir }}/leaves/{{ item }}/{{ item }}.csr"
+    privatekey_path: "{{ ca_local_dir }}/leaves/{{ item }}/{{ item }}.key"
+    subject:
+      CN: "{{ item }}"
+    subject_alt_name: >-
+      {% set names = cert_leaf_hosts[item] | default([]) -%}
+      DNS:localhost,IP:127.0.0.1
+      {%- for h in names -%}
+        {%- if h is match('^\\d+\\.\\d+\\.\\d+\\.\\d+$') -%}
+          ,IP:{{ h }}
+        {%- else -%}
+          ,DNS:{{ h }}
+        {%- endif -%}
+      {%- endfor %}
+  become_user: ca_local
+  loop: "{{ present_tls_leaves }}"
+
+# The stream_server leaf is the WebTransport media cert — re-issued every
+# run (force) with a relative +12d not_after; the other slots' leaves are
+# pinned by service_cert_not_before/_after and kept until the date is
+# bumped or the SAN membership changes.
+- name: Sign each slot's CSR with the local CA
   community.crypto.x509_certificate:
-    path: "{{ ca_local_dir }}/issued/{{ item | basename | regex_replace('\\.csr$', '.crt') }}"
-    csr_path: "{{ ca_local_dir }}/csr/{{ item | basename }}"
+    path: "{{ ca_local_dir }}/issued/{{ item }}.crt"
+    csr_path: "{{ ca_local_dir }}/leaves/{{ item }}/{{ item }}.csr"
     provider: ownca
     ownca_path: "{{ ca_local_dir }}/{{ ca_cert_file }}"
     ownca_privatekey_path: "{{ ca_local_dir }}/{{ ca_key_file }}"
-    ownca_not_before: "{{ ((item | basename) is search('\\.media\\.csr$')) | ternary(omit, service_cert_not_before) }}"
-    ownca_not_after: "{{ ((item | basename) is search('\\.media\\.csr$')) | ternary(media_cert_not_after, service_cert_not_after) }}"
+    ownca_not_before: "{{ (item == media_cert_leaf) | ternary(omit, service_cert_not_before) }}"
+    ownca_not_after: "{{ (item == media_cert_leaf) | ternary(media_cert_not_after, service_cert_not_after) }}"
     ignore_timestamps: false
-    force: "{{ (item | basename) is search('\\.media\\.csr$') }}"
+    force: "{{ item == media_cert_leaf }}"
     mode: "0644"
   become_user: ca_local
-  loop: "{{ lookup('ansible.builtin.fileglob', certs_csr_dir + '/*.csr', wantlist=true) }}"
+  loop: "{{ present_tls_leaves }}"
 
 - name: Fetch the CA cert to the control node
   ansible.builtin.fetch:
@@ -97,18 +162,24 @@
     dest: "{{ certs_issued_dir }}/{{ ca_cert_file }}"
     flat: true
 
-- name: Fetch signed leaves to the control node
+- name: Fetch signed leaf certs to the control node
   ansible.builtin.fetch:
-    src: "{{ ca_local_dir }}/issued/{{ item | basename | regex_replace('\\.csr$', '.crt') }}"
-    dest: "{{ certs_issued_dir }}/{{ item | basename | regex_replace('\\.csr$', '.crt') }}"
+    src: "{{ ca_local_dir }}/issued/{{ item }}.crt"
+    dest: "{{ certs_issued_dir }}/{{ item }}.crt"
     flat: true
-  loop: "{{ lookup('ansible.builtin.fileglob', certs_csr_dir + '/*.csr', wantlist=true) }}"
+  loop: "{{ present_tls_leaves }}"
+
+- name: Fetch leaf private keys to the control node (transit only — gitignored staging)
+  ansible.builtin.fetch:
+    src: "{{ ca_local_dir }}/leaves/{{ item }}/{{ item }}.key"
+    dest: "{{ certs_issued_dir }}/{{ item }}.key"
+    flat: true
+  loop: "{{ present_tls_leaves }}"
+  no_log: true
 
 - name: Write media cert SHA-256 (DER hex) to media.sha256
-  ansible.builtin.shell: openssl x509 -in {{ certs_issued_dir }}/{{ media_cert_file }} -outform DER | sha256sum | cut -d' ' -f1 > {{ certs_local_dir }}/media.sha256
+  ansible.builtin.shell: openssl x509 -in {{ certs_issued_dir }}/{{ media_cert_leaf }}.crt -outform DER | sha256sum | cut -d' ' -f1 > {{ certs_local_dir }}/media.sha256
   delegate_to: localhost
   become: false
   run_once: true
-  vars:
-    media_cert_file: "{{ groups[media_cert_hosts[0]][0] }}.media.crt"
-  when: media_cert_hosts | length > 0 and groups[media_cert_hosts[0]] | length > 0
+  when: media_cert_leaf in present_tls_leaves

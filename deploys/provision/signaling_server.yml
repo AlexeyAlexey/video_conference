@@ -1,5 +1,10 @@
 - hosts: signaling_server
   become: true
 
+  vars_files:
+    - slots/signaling_server/vars
+    - slots/signaling_server/vault
+
   roles:
+    - users
     - signaling_server

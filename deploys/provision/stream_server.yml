@@ -1,5 +1,9 @@
 - hosts: stream_server
   become: true
 
+  vars_files:
+    - slots/stream_server.yml
+
   roles:
+    - users
     - stream_server

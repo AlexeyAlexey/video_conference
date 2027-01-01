@@ -1,9 +1,8 @@
 ---
-# Control-node staging: only public material lives here — fetched CSRs in
-# csr/, signed leaves and the CA cert in issued/. Private keys never leave
-# their host.
+# Control-node staging: issued leaf key+cert pairs transit here during
+# distribution (gitignored). Leaf private keys exist persistently only on
+# the CA host and on hosts serving the slot.
 certs_local_dir: "{{ playbook_dir }}/certs"
-certs_csr_dir: "{{ certs_local_dir }}/csr"
 certs_issued_dir: "{{ certs_local_dir }}/issued"
 
 # The CA lives on the single ca_local host, owned by the ca_local user.
@@ -20,21 +19,67 @@ ca_not_before: "20260101000000Z"
 ca_not_after: "20360101000000Z"
 service_cert_not_before: "20260101000000Z"
 service_cert_not_after: "20280101000000Z"
-# Media leaves re-issue on every run (WebTransport serverCertificateHashes
+# The media leaf re-issues on every run (WebTransport serverCertificateHashes
 # pinning needs <= 13 days).
 media_cert_not_after: "+12d"
 
-media_cert_hosts:
-  - stream_server
-service_cert_hosts:
-  - backend
-  - signaling_server
-  - frontend
-# Physical machines (ansible_host) that need each pair — slots sharing a host
-# must not trigger the stale-material removal for a pair a co-located slot uses.
-media_cert_machines: "{{ media_cert_hosts | map('extract', groups) | flatten | map('extract', hostvars, 'ansible_host') | unique | list }}"
-service_cert_machines: "{{ service_cert_hosts | map('extract', groups) | flatten | map('extract', hostvars, 'ansible_host') | unique | list }}"
+# TLS-terminating slots and which leaf each serves. Leaves are named
+# <leaf>.key/.crt, generated and signed on the CA host, and served
+# identically by every host in every consuming slot's group. A slot may
+# serve another slot's leaf — signaling_server defaults to the frontend
+# leaf; its SAN then covers both slots' hosts and frontend's key+cert are
+# distributed to signaling_server hosts too.
+tls_slot_leaf:
+  backend: backend
+  stream_server: stream_server
+  signaling_server: frontend
+  frontend: frontend
 
-# Cert kinds this host terminates — which key/CSR it generates in the
-# generate phase and which signed leaf it receives in distribute.
-cert_kinds: "{{ (['media'] if app_name in media_cert_hosts else []) + (['server'] if app_name in service_cert_hosts else []) }}"
+tls_slots: "{{ tls_slot_leaf | dict2items | map(attribute='key') | list }}"
+tls_leaves: "{{ tls_slot_leaf | dict2items | map(attribute='value') | unique | list }}"
+
+# The leaf carrying WebTransport media properties: re-issued on every run
+# and hashed into media.sha256.
+media_cert_leaf: stream_server
+
+# Slots whose group exists in this inventory (a play for a missing group
+# already fails loudly elsewhere; here absence just means "no leaf").
+present_tls_slots: "{{ tls_slots | select('in', groups) | list }}"
+present_tls_leaves: "{{ present_tls_slots | map('extract', tls_slot_leaf) | unique | list }}"
+
+# Leaf name -> slot groups that consume it (inverse of tls_slot_leaf).
+cert_leaf_slots: >-
+  {% set d = {} -%}
+  {%- for slot, leaf in tls_slot_leaf.items() -%}
+  {%- set _ = d.setdefault(leaf, []).append(slot) -%}
+  {%- endfor -%}
+  {{ d }}
+
+# Per-leaf public names for SANs: the `host` value of every host in every
+# consuming slot's group. Adding a host to any of them changes the SAN and
+# re-issues the leaf on the next run.
+cert_leaf_hosts: >-
+  {{ dict(present_tls_leaves | zip(present_tls_leaves
+     | map('extract', cert_leaf_slots)
+     | map('select', 'in', groups)
+     | map('map', 'extract', groups)
+     | map('flatten')
+     | map('map', 'extract', hostvars, 'host')
+     | map('unique') | list)) }}
+
+# Physical machines (ansible_host) serving each leaf — stale removal is
+# machine-keyed so a leaf is only removed when no consuming slot on that
+# machine serves it.
+cert_leaf_machines: >-
+  {{ dict(present_tls_leaves | zip(present_tls_leaves
+     | map('extract', cert_leaf_slots)
+     | map('select', 'in', groups)
+     | map('map', 'extract', groups)
+     | map('flatten')
+     | map('map', 'extract', hostvars, 'ansible_host')
+     | map('unique') | list)) }}
+
+# Leaves this host terminates — which signed pairs it receives in
+# distribute. Derived from slot membership mapped through tls_slot_leaf so
+# a co-located host gets one pair per leaf it serves.
+cert_leaves: "{{ (group_names | intersect(tls_slots)) | map('extract', tls_slot_leaf) | unique | list }}"

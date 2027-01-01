@@ -1,15 +1,8 @@
-# Phase 1 — each TLS-terminating host generates its own key + CSR in place;
-# the key never leaves the machine. Only CSRs transit the control node.
-- hosts: backend,stream_server,signaling_server,frontend
-  become: true
-
-  tasks:
-    - ansible.builtin.include_role:
-        name: certs
-        tasks_from: generate
-
-# Phase 2 — the single ca_local host bootstraps the root CA and signs the
-# fetched CSRs as the ca_local user; the CA key never leaves the host.
+# Phase 1 — the single ca_local host bootstraps the root CA, generates each
+# TLS slot's shared leaf key+CSR under ca_local custody, and signs them.
+# Issued key+cert pairs are fetched to the control node's staging dir for
+# distribution. Never read slot vars in this playbook — the leaf set
+# derives from group membership instead.
 - hosts: ca_local
   become: true
 
@@ -18,8 +11,9 @@
         name: certs
         tasks_from: sign
 
-# Phase 3 — signed leaves go to their hosts; the CA cert enters every
-# managed host's system trust store.
+# Phase 2 — each slot's leaf pair goes to every host in its group, stale
+# material is removed, and the CA cert enters every managed host's system
+# trust store.
 - hosts: all
   become: true
 

@@ -1,5 +1,10 @@
 - hosts: backend
   become: true
 
+  vars_files:
+    - slots/backend/vars
+    - slots/backend/vault
+
   roles:
+    - users
     - backend

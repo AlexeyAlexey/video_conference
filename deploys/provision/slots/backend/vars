@@ -1,10 +1,11 @@
 ---
 app_name: backend
 app_service: backend
+host_port: 443
 app_extra_groups:
   - ssl-cert
-ssl_key_path: /etc/ssl/private/server.key
-ssl_cert_path: /etc/ssl/certs/server.crt
+ssl_key_path: /etc/ssl/private/backend.key
+ssl_cert_path: /etc/ssl/certs/backend.crt
 database_dir: /var/lib/backend
 database_name: prod.db
 stream_server_admin_database_name: stream_server_admin.db

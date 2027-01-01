@@ -1,5 +1,86 @@
-- hosts: all
+# Users-only aggregate: one play per slot so `--limit <slot>` provisions a
+# single app's users without touching other slots. Each play loads its own
+# slot file — slot vars are play-scoped so a host can serve several slots.
+
+- hosts: backend
   become: true
+
+  vars_files:
+    - slots/backend/vars
+    - slots/backend/vault
+
+  pre_tasks:
+    - name: Resolve the local hostname in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: "^127\\.0\\.1\\.1\\s"
+        line: "127.0.1.1 {{ ansible_hostname }}"
+        insertafter: "^127\\.0\\.0\\.1"
+        state: present
+
+  roles:
+    - users
+
+- hosts: stream_server
+  become: true
+
+  vars_files:
+    - slots/stream_server.yml
+
+  pre_tasks:
+    - name: Resolve the local hostname in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: "^127\\.0\\.1\\.1\\s"
+        line: "127.0.1.1 {{ ansible_hostname }}"
+        insertafter: "^127\\.0\\.0\\.1"
+        state: present
+
+  roles:
+    - users
+
+- hosts: signaling_server
+  become: true
+
+  vars_files:
+    - slots/signaling_server/vars
+    - slots/signaling_server/vault
+
+  pre_tasks:
+    - name: Resolve the local hostname in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: "^127\\.0\\.1\\.1\\s"
+        line: "127.0.1.1 {{ ansible_hostname }}"
+        insertafter: "^127\\.0\\.0\\.1"
+        state: present
+
+  roles:
+    - users
+
+- hosts: frontend
+  become: true
+
+  vars_files:
+    - slots/frontend.yml
+
+  pre_tasks:
+    - name: Resolve the local hostname in /etc/hosts
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: "^127\\.0\\.1\\.1\\s"
+        line: "127.0.1.1 {{ ansible_hostname }}"
+        insertafter: "^127\\.0\\.0\\.1"
+        state: present
+
+  roles:
+    - users
+
+- hosts: ca_local
+  become: true
+
+  vars_files:
+    - slots/ca_local.yml
 
   pre_tasks:
     - name: Resolve the local hostname in /etc/hosts

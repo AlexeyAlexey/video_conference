@@ -11,25 +11,30 @@ host, no service.
 
 - `provision/` — the Ansible project (run all `ansible-playbook` commands
   from inside it):
-  - `hosts` — inventory, one host per app slot group
-  - `group_vars/<slot>/` — per-slot config incl. vault secrets via the
-    `vars`/`vault` indirection; `group_vars/all/vars` holds only the shared
-    `admin_ssh_pubkey_path`
+  - `hosts` — inventory; each app slot is a group mapping to 1..N hosts,
+    and one host entry may appear in several slot groups
+  - `slots/<slot>` — per-slot config loaded by that slot's plays via
+    `vars_files` (vault secrets via the `vars`/`vault` indirection for
+    slots that have them); `group_vars/all/vars` holds only shared
+    defaults (`admin_ssh_pubkey_path`, `ansible_user`, the root SSH key)
   - `provision.yml`, `certs.yml`, `backend.yml`, `stream_server.yml`,
     `signaling_server.yml`, `frontend.yml`, `site.yml` — playbooks
   - `roles/users`, `roles/certs`, `roles/backend`, `roles/stream_server`,
     `roles/signaling_server`, `roles/frontend` — roles
-  - `certs/` — control-node staging for CSRs and CA-signed certs
-    (gitignored); private keys never leave their host
+  - `certs/` — control-node staging for issued certs and CA material
+    (gitignored); leaf keys transit here during distribution
 - `scripts/` — release lifecycle helpers (run from this directory)
 
 ## Prerequisites
 
 - ansible-core plus the `community.crypto` and `ansible.posix` collections on
   the control node, and `python3-cryptography` there (`certs.yml` installs
-  it on managed hosts itself)
-- root SSH access to each target host (`ansible_user=root` in
-  `provision/hosts`)
+  it on the CA host itself)
+- root SSH access to each target host — `ansible_user=root` and the shared
+  `ansible_ssh_private_key_file` (`~/.ssh/lightnode`) are set in
+  `group_vars/all/vars`; override the key per slot group (`[<slot>:vars]`)
+  or per host in the inventory. A machine serving several slots
+  necessarily shares its single root key across them
 - `ANSIBLE_VAULT_PASSWORD_FILE` pointing at the vault password file
 - Docker on the control node (release builds)
 - the deploy admin pubkey at `admin_ssh_pubkey_path` — an input var resolved
@@ -44,12 +49,21 @@ paths in the env files resolve. All ansible commands run from `provision/`:
 
 ```bash
 cd provision
-ansible-playbook -i hosts provision.yml   # app users, FHS dirs, polkit rules
-ansible-playbook -i hosts certs.yml       # per-host keys/CSRs -> sign on ca_local -> distribute + trust
-ansible-playbook -i hosts backend.yml     # /etc/backend/backend.env + backend.service
-ansible-playbook -i hosts stream_server.yml  # env + stream_server.service (UDP+TCP 4433)
-ansible-playbook -i hosts signaling_server.yml  # env + signaling_server.service (TCP 4001)
-ansible-playbook -i hosts frontend.yml    # nginx + /etc/nginx site for the SPA
+ansible-playbook -i hosts provision.yml   # app users, FHS dirs, polkit rules — one play per slot
+ansible-playbook -i hosts certs.yml       # per-slot leaf keys/CSRs on ca_local -> sign -> distribute + trust
+ansible-playbook -i hosts backend.yml     # users + /etc/backend/backend.env + backend.service
+ansible-playbook -i hosts stream_server.yml  # users + env + stream_server.service (UDP+TCP 4433)
+ansible-playbook -i hosts signaling_server.yml  # users + env + signaling_server.service (TCP 4001)
+ansible-playbook -i hosts frontend.yml    # users + nginx + /etc/nginx site for the SPA
+```
+
+Each app playbook is self-contained — it provisions its slot's user and
+dirs before configuring the app, so `backend.yml` alone deploys the
+backend end to end. To provision just one app's users without its app
+config, limit the aggregate:
+
+```bash
+ansible-playbook -i hosts provision.yml --limit stream_server
 ```
 
 or run everything at once:
@@ -126,7 +140,7 @@ SQLite DB under `/var/lib/signaling_server/` on boot, so the switch only
 flips `/opt/signaling_server/current` and restarts
 `signaling_server.service`. The endpoint terminates TLS in-app on TCP
 `<host-ip>:4001` (`PORT`/`SIGNALING_SERVER_HOST` both render from
-`host_port` in `provision/hosts`) — make sure the host/cloud firewall
+`host_port` in `slots/signaling_server`) — make sure the host/cloud firewall
 allows inbound TCP 4001; this project manages no firewall rules.
 
 One-time registration before the service can serve clients: in the
@@ -171,18 +185,30 @@ no polkit rule.
 All TLS leaves are issued by a local root CA, `ca_local`, whose key lives
 on the single `ca_local` inventory host under `/var/lib/ca_local/` (owned
 by the `ca_local` user, mode `0600`) and never leaves that machine — the
-control node holds no signing key. Each TLS-terminating host generates its
-own EC (secp256r1) private key in place under `/etc/ssl/private/` — keys
-are never transmitted or copied; only CSRs and signed certs transit the
-control node (`provision/certs/csr/` and `provision/certs/issued/`).
+control node holds no signing key.
 
-Two leaf kinds: the 12-day **media cert** (`media.crt`/`media.key`,
-`stream_server` only — WebTransport `serverCertificateHashes` pinning
-needs ≤13 days) and **service leaves** (one `server.crt`/`server.key` per
-`backend`, `signaling_server`, and `frontend` host, SAN covering only that
-host). `certs.yml` also writes `provision/certs/media.sha256` — the hex
-SHA-256 of the media cert's DER encoding, ready for the admin portal's
-`cert_hash` field.
+Each TLS-terminating **slot** is assigned one shared leaf
+(`<leaf>.key`/`.crt` — leaf == slot name by default): the CA host
+generates the leaf's EC (secp256r1) key and CSR under
+`/var/lib/ca_local/leaves/<leaf>/` as the `ca_local` user (`0600`), signs
+it, and the pair is distributed to every host in the consuming groups —
+all hosts serve the identical cert+key. A slot can serve another slot's
+leaf via `tls_slot_leaf` in `roles/certs/defaults/main.yml`;
+`signaling_server` defaults to the `frontend` leaf. The leaf's SAN covers
+`localhost`, `127.0.0.1`, and the `host` value of every host in all of
+its consuming groups, so adding a host to a slot re-issues the leaf it
+serves with the expanded SAN on the next run. Key custody: leaf keys persist on the CA host and on
+hosts serving the slot; they transit the control node's gitignored
+`provision/certs/issued/` staging during distribution — the "key never
+leaves its host" property is deliberately traded for shareable certs.
+
+Two leaf cadences: the 12-day **media leaf** (`stream_server.crt`/
+`stream_server.key` — WebTransport `serverCertificateHashes` pinning
+needs ≤13 days) and **service leaves** (`backend`, `signaling_server`,
+`frontend`, pinned ~1 year). `certs.yml` also writes
+`provision/certs/media.sha256` — the hex SHA-256 of the media cert's DER
+encoding, ready for the admin portal's `cert_hash` field. One hash covers
+every stream_server host since they all serve the same leaf.
 
 ### Trusting the CA
 
@@ -237,21 +263,22 @@ it.
 ansible-playbook -i hosts certs.yml      # from provision/
 ```
 
-The media leaf re-issues on every run, so update the stream server's
+The media leaf re-issues on every run, so update every stream server's
 `cert_hash` record right after — WebTransport clients pin
 `serverCertificateHashes` served from the backend's admin data, so a
 stale hash rejects every client after rotation. In the stream server
 admin portal (`https://<backend-ip>/stream-server-admin/stream-servers`)
-set `cert_hash` to the new media cert hash:
+set `cert_hash` to the new media cert hash on **each** stream-server
+record — one value covers them all since every host serves the same leaf:
 
 ```bash
 cat provision/certs/media.sha256
 ```
 
-Update the record before restarting the service so the bad-creds window is
-just the restart latency, then `systemctl restart stream_server` as
-the `stream_server` user. No other service is touched — service leaves
-are unchanged by routine media rotations.
+Update the records before restarting the services so the bad-creds window
+is just the restart latency, then `systemctl restart stream_server` as
+the `stream_server` user on each stream host. No other service is touched
+— service leaves are unchanged by routine media rotations.
 
 ### Service leaves (~yearly)
 
@@ -297,22 +324,34 @@ can then be removed.
 
 ## Adding another app
 
-1. Add the host to `provision/hosts` under a group named for the slot
-   (`ansible_host`, `host`, `ansible_user=root`).
-2. Create `provision/group_vars/<slot>.yml` with `app_name`/`app_service` (plus
-   overrides: `app_extra_groups`, `app_home`, `app_directories`).
-3. If it terminates TLS, add the slot to `service_cert_hosts` in
-   `roles/certs/defaults/main.yml` (or `media_cert_hosts` for a
-   WebTransport media endpoint) and to the first `certs.yml` play's hosts —
-   it then gets its own key + CA-signed leaf.
+1. Add a group named for the slot to `provision/hosts` and list its hosts
+   (`ansible_host`, `host`).
+2. Create `provision/slots/<slot>.yml` (or `<slot>/{vars,vault}` when it has
+   secrets) with `app_name`/`app_service`/`host_port` (plus overrides:
+   `app_extra_groups`, `app_home`, `app_directories`).
+3. If it terminates TLS, add it to `tls_slot_leaf` in
+   `roles/certs/defaults/main.yml` — its own name for a dedicated leaf, or
+   another leaf's name to share one; the leaf's SAN covers every host in
+   all of its consuming groups.
 4. Write `roles/<slot>/` rendering `/etc/<slot>/<slot>.env` and
    `/etc/systemd/system/<slot>.service`.
-5. Add `<slot>.yml` and import it in `site.yml`.
+5. Add `<slot>.yml` (`hosts: <slot>` + `vars_files: slots/<slot>` +
+   `roles: [users, <slot>]`), a matching users-play in `provision.yml`,
+   and import the playbook in `site.yml`.
 6. Run `provision.yml`, then `certs.yml`, then `<slot>.yml`.
 
-## Multi-host
+## Multi-host and co-location
 
-Each slot group maps to its own `ansible_host`; nothing assumes a shared
-filesystem — each host generates its own key/CSR, CSRs route through the
-control node to the `ca_local` host for signing, and signed leaves are
-pushed back per host.
+A slot group maps to 1..N hosts: adding a line to `[stream_server]`
+deploys another stream server — `stream_server.yml` gives it the user,
+env, and unit; `certs.yml` re-issues the slot's shared leaf with the new
+host in its SAN and pushes it there; releases then push/switch to that
+host as usual. One host may also carry several slots — put the same host
+entry in each slot's group; each play loads its own slot file so per-slot
+vars (`app_name`, `host_port`, `ssl_*_path`, secrets) never merge. A
+co-located machine necessarily shares one root SSH key and one `host`
+identity across its slots.
+
+The `backend` slot is still assumed single-host: `stream_admin_url`,
+`signaling_admin_url`, and the frontend nginx upstream all resolve
+`groups['backend'][0]` — scaling it out needs more than an inventory line.

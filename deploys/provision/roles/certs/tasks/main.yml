@@ -1,8 +1,8 @@
 ---
 # The role is split into per-play phases — certs.yml includes each file via
-# tasks_from because the phases target different host sets (TLS hosts ->
-# ca_local -> all). Using the role wholesale on one play cannot order the
-# phases correctly, so fail loudly.
+# tasks_from because the phases target different host sets (ca_local ->
+# all). Using the role wholesale on one play cannot order the phases
+# correctly, so fail loudly.
 - name: certs role requires a phase
   ansible.builtin.fail:
-    msg: "roles/certs is phase-split — include it with tasks_from: generate|sign|distribute (see certs.yml)"
+    msg: "roles/certs is phase-split — include it with tasks_from: sign|distribute (see certs.yml)"
