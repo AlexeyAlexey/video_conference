@@ -2,9 +2,9 @@
 
 ## Purpose
 
-Produces the self-signed TLS material the stack needs on the control node,
-and delivers each piece only to the hosts that use it, so apps may live on
-different servers.
+Issues the TLS leaf certificates the stack needs from the local `ca_local`
+root and delivers each leaf only to the hosts of the slots that serve it, so
+apps may live on different servers.
 
 ## Requirements
 
